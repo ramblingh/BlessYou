@@ -1,0 +1,152 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile & Shabbat Preferences",
+      "description": "Stores a user's display name and manually toggled Shabbat/holiday dates for BlessYou.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google profile or user preference.",
+          "maxLength": 120
+        },
+        "holidayDates": {
+          "type": "array",
+          "description": "Bounded list of YYYY-MM-DD dates manually set to Shabbat/Holiday minimalist mode."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on initial creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every write."
+        }
+      },
+      "required": ["uid", "displayName", "holidayDates", "createdAt", "updatedAt"]
+    },
+    "SneezeEvent": {
+      "title": "Detailed Sneeze Event",
+      "description": "A single sneeze logged on a non-Shabbat, non-holiday day with intensity, triggers, and people shocked.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Immutable owner UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Local calendar date in YYYY-MM-DD format.",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "occurredAtIso": {
+          "type": "string",
+          "description": "Local/UTC ISO timestamp when the sneeze occurred.",
+          "maxLength": 40
+        },
+        "intensity": {
+          "type": "integer",
+          "description": "Sneeze intensity rating from 1 (mild) to 5 (explosive)."
+        },
+        "triggers": {
+          "type": "array",
+          "description": "1 to 4 trigger categories chosen from light, food, other, unknown."
+        },
+        "otherNote": {
+          "type": "string",
+          "description": "Optional brief note when 'other' trigger is selected.",
+          "maxLength": 120
+        },
+        "peopleShocked": {
+          "type": "integer",
+          "description": "Number of bystanders startled by the sneeze (0 to 500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on create."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on create and update."
+        }
+      },
+      "required": [
+        "uid",
+        "dateKey",
+        "occurredAtIso",
+        "intensity",
+        "triggers",
+        "otherNote",
+        "peopleShocked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShabbatDay": {
+      "title": "Shabbat or Holiday Daily Tally",
+      "description": "Minimalist daily sneeze count recorded on Saturdays or manually toggled holidays with zero granular details.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Immutable owner UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Local calendar date in YYYY-MM-DD format matching document ID.",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Total sneezes on this Shabbat or holiday (0 to 500)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["saturday", "holiday"],
+          "description": "Indicates automatic Saturday Shabbat mode or manual holiday toggle."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on create."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on create and update."
+        }
+      },
+      "required": ["uid", "dateKey", "count", "mode", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user root document storing display name and manual holiday Shabbat dates."
+    },
+    "/users/{userId}/sneezes/{sneezeId}": {
+      "schema": { "$ref": "#/entities/SneezeEvent" },
+      "description": "Per-user subcollection of detailed sneeze logs."
+    },
+    "/users/{userId}/shabbatDays/{dateKey}": {
+      "schema": { "$ref": "#/entities/ShabbatDay" },
+      "description": "Per-user subcollection of minimalist Saturday/holiday daily sneeze tallies."
+    }
+  }
+}

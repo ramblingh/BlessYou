@@ -1,0 +1,217 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string
+        && dateKey.size() == 10
+        && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidHolidayList(list) {
+      return list is list
+        && list.size() <= 60
+        && (list.size() == 0 || (list[0] is string && list[0].size() == 10 && list[0].matches('^\\d{4}-\\d{2}-\\d{2}$')));
+    }
+
+    function isValidTriggers(triggers) {
+      return triggers is list
+        && triggers.size() >= 1
+        && triggers.size() <= 4
+        && triggers.hasOnly(['light', 'food', 'other', 'unknown']);
+    }
+
+    // Pillar 2: Standalone validation blueprints (called on both create and update)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'holidayDates', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'holidayDates', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && isValidHolidayList(data.holidayDates)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSneezeEvent(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'dateKey',
+          'occurredAtIso',
+          'intensity',
+          'triggers',
+          'otherNote',
+          'peopleShocked',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'dateKey',
+          'occurredAtIso',
+          'intensity',
+          'triggers',
+          'otherNote',
+          'peopleShocked',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidDateKey(data.dateKey)
+        && data.occurredAtIso is string
+        && data.occurredAtIso.size() >= 10
+        && data.occurredAtIso.size() <= 40
+        && data.intensity is int
+        && data.intensity >= 1
+        && data.intensity <= 5
+        && isValidTriggers(data.triggers)
+        && data.otherNote is string
+        && data.otherNote.size() <= 120
+        && data.peopleShocked is int
+        && data.peopleShocked >= 0
+        && data.peopleShocked <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShabbatDay(data, userId, dateKey) {
+      return data.keys().hasAll(['uid', 'dateKey', 'count', 'mode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'dateKey', 'count', 'mode', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidDateKey(data.dateKey)
+        && data.dateKey == dateKey
+        && data.count is int
+        && data.count >= 0
+        && data.count <= 500
+        && data.mode in ['saturday', 'holiday']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Per-user profile & Shabbat/holiday preferences (PII isolated to owner only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'holidayDates', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Detailed sneeze events subcollection
+      match /sneezes/{sneezeId} {
+        allow get: if isValidId(userId) && isValidId(sneezeId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sneezeId)
+          && isValidSneezeEvent(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sneezeId)
+          && isValidSneezeEvent(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'intensity',
+            'triggers',
+            'otherNote',
+            'peopleShocked',
+            'dateKey',
+            'occurredAtIso',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(sneezeId) && isOwner(userId);
+      }
+
+      // Minimalist Shabbat / holiday daily tallies (no granular metadata permitted)
+      match /shabbatDays/{dateKey} {
+        allow get: if isValidId(userId) && isValidDateKey(dateKey) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidShabbatDay(incoming(), userId, dateKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidShabbatDay(incoming(), userId, dateKey)
+          && incoming().uid == existing().uid
+          && incoming().dateKey == existing().dateKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'mode', 'updatedAt']);
+
+        allow delete: if isValidId(userId) && isValidDateKey(dateKey) && isOwner(userId);
+      }
+    }
+  }
+}

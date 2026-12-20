@@ -1,0 +1,131 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Archivo", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-paper: #F6F3EC;
+  --color-paper-soft: #EFECE3;
+  --color-ink: #111111;
+  --color-ink-muted: #52524E;
+  --color-vermilion: #E6392E;
+  --color-vermilion-dark: #C42B22;
+  --color-cobalt: #1D4ED8;
+  --color-cobalt-dark: #1E40AF;
+  --color-sunburst: #FACC15;
+  --color-shabbat: #F4F1EA;
+  --color-shabbat-line: #D4CFC4;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.poster-card {
+  background-color: #FFFFFF;
+  border: 2px solid #111111;
+  box-shadow: 4px 4px 0px #111111;
+}
+
+.poster-card-sm {
+  background-color: #FFFFFF;
+  border: 2px solid #111111;
+  box-shadow: 3px 3px 0px #111111;
+}
+
+.poster-btn {
+  border: 2px solid #111111;
+  box-shadow: 3px 3px 0px #111111;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1),
+              background-color 140ms ease,
+              color 140ms ease;
+}
+
+.poster-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #111111;
+}
+
+.poster-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px #111111;
+}
+
+.poster-btn-hero {
+  border: 3px solid #111111;
+  box-shadow: 6px 6px 0px #111111;
+  transition: transform 130ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 130ms cubic-bezier(0.16, 1, 0.3, 1),
+              background-color 140ms ease;
+}
+
+.poster-btn-hero:hover:not(:disabled) {
+  transform: translate(-2px, -2px);
+  box-shadow: 8px 8px 0px #111111;
+}
+
+.poster-btn-hero:active:not(:disabled) {
+  transform: translate(4px, 4px);
+  box-shadow: 2px 2px 0px #111111;
+}
+
+.shabbat-surface {
+  background-color: var(--color-shabbat);
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .poster-btn,
+  .poster-btn-hero {
+    transition: none;
+  }
+  .poster-btn:hover:not(:disabled),
+  .poster-btn:active:not(:disabled),
+  .poster-btn-hero:hover:not(:disabled),
+  .poster-btn-hero:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slide-up {
+  animation: slideUp 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-fade-in {
+  animation: fadeIn 180ms ease forwards;
+}
