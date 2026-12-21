@@ -1,11 +1,7 @@
-import type {
-  AggregatedStats,
-  ShabbatDay,
-  SneezeEvent,
-  TriggerType,
-} from '../types';
+import type { AggregatedStats, ShabbatDay, SneezeEvent } from '../types';
 
 export const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 export function toLocalDateKey(date: Date = new Date()): string {
   const year = date.getFullYear();
@@ -87,47 +83,21 @@ export function computeAggregatedStats(
   );
 
   const dayTotals = new Map<string, { count: number; isShabbat: boolean }>();
-
-  const triggerCounts: Record<TriggerType, number> = {
-    light: 0,
-    food: 0,
-    other: 0,
-    unknown: 0,
+  const dayOfWeekCounts: Record<string, number> = {
+    Sun: 0,
+    Mon: 0,
+    Tue: 0,
+    Wed: 0,
+    Thu: 0,
+    Fri: 0,
+    Sat: 0,
   };
-  const intensityCounts: Record<string, number> = {
-    '1': 0,
-    '2': 0,
-    '3': 0,
-    '4': 0,
-    '5': 0,
-  };
-
-  let intensitySum = 0;
-  let maxIntensity = 0;
-  let totalShocked = 0;
-  let maxShockedSingle = 0;
-  const recentOtherNotes: string[] = [];
 
   for (const s of filteredSneezes) {
     const existing = dayTotals.get(s.dateKey) || { count: 0, isShabbat: false };
     dayTotals.set(s.dateKey, { count: existing.count + 1, isShabbat: existing.isShabbat });
-
-    intensitySum += s.intensity;
-    if (s.intensity > maxIntensity) maxIntensity = s.intensity;
-    intensityCounts[String(s.intensity)] = (intensityCounts[String(s.intensity)] || 0) + 1;
-
-    totalShocked += s.peopleShocked;
-    if (s.peopleShocked > maxShockedSingle) maxShockedSingle = s.peopleShocked;
-
-    for (const trig of s.triggers) {
-      if (trig in triggerCounts) {
-        triggerCounts[trig] += 1;
-      }
-    }
-
-    if (s.otherNote && s.otherNote.trim().length > 0 && recentOtherNotes.length < 10) {
-      recentOtherNotes.push(s.otherNote.trim().slice(0, 120));
-    }
+    const wd = WEEKDAY_NAMES[parseDateKey(s.dateKey).getDay()];
+    dayOfWeekCounts[wd] = (dayOfWeekCounts[wd] || 0) + 1;
   }
 
   let shabbatSneezes = 0;
@@ -147,6 +117,8 @@ export function computeAggregatedStats(
     } else {
       dayTotals.set(d.dateKey, { count: d.count, isShabbat: true });
     }
+    const wd = WEEKDAY_NAMES[parseDateKey(d.dateKey).getDay()];
+    dayOfWeekCounts[wd] = (dayOfWeekCounts[wd] || 0) + d.count;
   }
 
   let peakDay: AggregatedStats['peakDay'] = null;
@@ -156,40 +128,63 @@ export function computeAggregatedStats(
     }
   }
 
-  const detailedSneezes = filteredSneezes.length;
-  const totalSneezes = detailedSneezes + shabbatSneezes;
+  // Compute longest active streak of consecutive days with >= 1 sneeze
+  const sortedActiveKeys = Array.from(dayTotals.keys()).sort();
+  let longestStreakDays = 0;
+  let currentStreak = 0;
+  let prevKey: string | null = null;
+  for (const key of sortedActiveKeys) {
+    if (prevKey && addDays(prevKey, 1) === key) {
+      currentStreak += 1;
+    } else {
+      currentStreak = 1;
+    }
+    if (currentStreak > longestStreakDays) {
+      longestStreakDays = currentStreak;
+    }
+    prevKey = key;
+  }
+
+  let busiestWeekday: string | null = null;
+  let busiestCount = 0;
+  for (const wd of WEEKDAY_NAMES) {
+    if (dayOfWeekCounts[wd] > busiestCount) {
+      busiestCount = dayOfWeekCounts[wd];
+      busiestWeekday = wd;
+    }
+  }
+
+  const regularSneezes = filteredSneezes.length;
+  const totalSneezes = regularSneezes + shabbatSneezes;
   const totalDaysInRange = diffDaysInclusive(startDate, endDate);
+  const activeDays = dayTotals.size;
+  const quietDays = Math.max(0, totalDaysInRange - activeDays);
   const avgPerDay = Number((totalSneezes / totalDaysInRange).toFixed(2));
-  const avgIntensity =
-    detailedSneezes > 0 ? Number((intensitySum / detailedSneezes).toFixed(2)) : 0;
 
   return {
     rangeLabel,
     startDate,
     endDate,
     totalSneezes,
-    detailedSneezes,
+    regularSneezes,
     shabbatSneezes,
     shabbatDaysLogged,
     holidayDaysLogged,
-    activeDays: dayTotals.size,
+    activeDays,
+    longestStreakDays,
+    quietDays,
     totalDaysInRange,
     avgPerDay,
-    avgIntensity,
-    maxIntensity,
-    totalShocked,
-    maxShockedSingle,
-    triggerCounts,
-    intensityCounts,
+    dayOfWeekCounts,
+    busiestWeekday,
     peakDay,
-    recentOtherNotes,
   };
 }
 
 export interface DailyPoint {
   dateKey: string;
   label: string;
-  detailed: number;
+  regular: number;
   shabbat: number;
   total: number;
   isShabbatDay: boolean;
@@ -202,12 +197,12 @@ export function buildDailySeries(
   holidayDates: string[]
 ): DailyPoint[] {
   const todayKey = toLocalDateKey();
-  const detailedMap = new Map<string, number>();
+  const regularMap = new Map<string, number>();
   const shabbatMap = new Map<string, number>();
   const holidaySet = new Set(holidayDates);
 
   for (const s of sneezes) {
-    detailedMap.set(s.dateKey, (detailedMap.get(s.dateKey) || 0) + 1);
+    regularMap.set(s.dateKey, (regularMap.get(s.dateKey) || 0) + 1);
   }
   for (const d of shabbatDays) {
     shabbatMap.set(d.dateKey, (shabbatMap.get(d.dateKey) || 0) + d.count);
@@ -217,14 +212,14 @@ export function buildDailySeries(
   for (let i = daysBack - 1; i >= 0; i--) {
     const dateKey = addDays(todayKey, -i);
     const d = parseDateKey(dateKey);
-    const detailed = detailedMap.get(dateKey) || 0;
+    const regular = regularMap.get(dateKey) || 0;
     const shabbat = shabbatMap.get(dateKey) || 0;
     points.push({
       dateKey,
       label: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-      detailed,
+      regular,
       shabbat,
-      total: detailed + shabbat,
+      total: regular + shabbat,
       isShabbatDay: d.getDay() === 6 || holidaySet.has(dateKey) || shabbat > 0,
     });
   }
@@ -234,7 +229,7 @@ export function buildDailySeries(
 export interface WeeklyPoint {
   weekKey: string;
   label: string;
-  detailed: number;
+  regular: number;
   shabbat: number;
   total: number;
 }
@@ -260,7 +255,7 @@ export function buildWeeklySeries(
     buckets.set(weekKey, {
       weekKey,
       label: start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-      detailed: 0,
+      regular: 0,
       shabbat: 0,
       total: 0,
     });
@@ -270,7 +265,7 @@ export function buildWeeklySeries(
     const weekKey = toLocalDateKey(getWeekStartSunday(parseDateKey(s.dateKey)));
     const bucket = buckets.get(weekKey);
     if (bucket) {
-      bucket.detailed += 1;
+      bucket.regular += 1;
       bucket.total += 1;
     }
   }
@@ -287,43 +282,25 @@ export function buildWeeklySeries(
   return Array.from(buckets.values());
 }
 
-export function exportHistoryCsv(sneezes: SneezeEvent[], shabbatDays: ShabbatDay[]): string {
-  const rows: string[] = [
-    'type,date,time,count,intensity,triggers,people_shocked,note,mode',
-  ];
+export function buildWeekdaySeries(stats: AggregatedStats): { day: string; count: number }[] {
+  return WEEKDAY_NAMES.map((day) => ({
+    day,
+    count: stats.dayOfWeekCounts[day] || 0,
+  }));
+}
 
+export function exportHistoryCsv(sneezes: SneezeEvent[], shabbatDays: ShabbatDay[]): string {
+  const rows: string[] = ['type,date,time,count,mode'];
   const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
 
   for (const s of sneezes) {
     rows.push(
-      [
-        'detailed',
-        s.dateKey,
-        escapeCsv(formatTimeShort(s.occurredAtIso)),
-        '1',
-        String(s.intensity),
-        escapeCsv(s.triggers.join('; ')),
-        String(s.peopleShocked),
-        escapeCsv(s.otherNote || ''),
-        'regular',
-      ].join(',')
+      ['sneeze', s.dateKey, escapeCsv(formatTimeShort(s.occurredAtIso)), '1', 'regular'].join(',')
     );
   }
 
   for (const d of shabbatDays) {
-    rows.push(
-      [
-        'shabbat_tally',
-        d.dateKey,
-        '',
-        String(d.count),
-        '',
-        '',
-        '',
-        '',
-        d.mode,
-      ].join(',')
-    );
+    rows.push(['shabbat_tally', d.dateKey, '', String(d.count), d.mode].join(','));
   }
 
   return rows.join('\n');

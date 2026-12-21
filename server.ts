@@ -25,19 +25,17 @@ const StatsPayloadSchema = z.object({
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   totalSneezes: z.number().int().min(0).max(50000),
-  detailedSneezes: z.number().int().min(0).max(50000),
+  regularSneezes: z.number().int().min(0).max(50000),
   shabbatSneezes: z.number().int().min(0).max(50000),
   shabbatDaysLogged: z.number().int().min(0).max(400),
   holidayDaysLogged: z.number().int().min(0).max(400),
   activeDays: z.number().int().min(0).max(400),
+  longestStreakDays: z.number().int().min(0).max(4000),
+  quietDays: z.number().int().min(0).max(4000),
   totalDaysInRange: z.number().int().min(1).max(4000),
   avgPerDay: z.number().min(0).max(5000),
-  avgIntensity: z.number().min(0).max(5),
-  maxIntensity: z.number().int().min(0).max(5),
-  totalShocked: z.number().int().min(0).max(100000),
-  maxShockedSingle: z.number().int().min(0).max(500),
-  triggerCounts: z.record(z.string(), z.number().int().min(0)),
-  intensityCounts: z.record(z.string(), z.number().int().min(0)),
+  dayOfWeekCounts: z.record(z.string(), z.number().int().min(0)),
+  busiestWeekday: z.string().nullable(),
   peakDay: z
     .object({
       dateKey: z.string(),
@@ -45,7 +43,6 @@ const StatsPayloadSchema = z.object({
       isShabbat: z.boolean(),
     })
     .nullable(),
-  recentOtherNotes: z.array(z.string().max(120)).max(20).default([]),
 });
 
 const WrappedRequestSchema = z.object({
@@ -83,7 +80,7 @@ const WRAPPED_JSON_SCHEMA = {
         properties: {
           kind: {
             type: 'string',
-            enum: ['cover', 'volume', 'triggers', 'shocked', 'shabbat', 'finale'],
+            enum: ['cover', 'volume', 'streak', 'peak', 'shabbat', 'finale'],
           },
           kicker: { type: 'string', description: 'Short 2-4 word category label.' },
           headline: { type: 'string', description: 'Short bold headline (under 10 words).' },
@@ -150,11 +147,11 @@ app.post('/api/gemini/wrapped', async (req: Request, res: Response) => {
       system_instruction:
         'You are the playful, razor-sharp copywriter behind BlessYou Sneeze Wrapped (inspired by Spotify Wrapped). ' +
         'Write punchy, witty, warm, strictly grounded commentary using ONLY the numbers provided. ' +
-        'Never invent triggers, dates, or counts not in the JSON. ' +
-        'Always generate exactly 6 slides in this exact order of kinds: cover, volume, triggers, shocked, shabbat, finale. ' +
-        'On the "shabbat" slide, respectfully and warmly acknowledge Shabbat and holiday minimalist days ' +
-        '(where only total counts are logged with zero triggers, intensity, or shocked people), ' +
-        'and reflect how those quiet days factor into the total count. If shabbatSneezes is 0, playfully note every sneeze had full field-report details instead. ' +
+        'Do NOT mention intensity ratings, triggers, reasons, or shocked bystanders — this app tracks pure sneeze counts, dates, streaks, and Shabbat/Chag totals. ' +
+        'Never invent dates or counts not in the JSON. ' +
+        'Always generate exactly 6 slides in this exact order of kinds: cover, volume, streak, peak, shabbat, finale. ' +
+        'On the "shabbat" slide, respectfully and warmly acknowledge Shabbat and holiday/Chag minimalist day tallies ' +
+        'and reflect how those quiet counts factor into the total. If shabbatSneezes is 0, playfully note every sneeze was logged on regular days. ' +
         'Keep every body concise (2-3 crisp sentences max) and keep headlines bold and poster-worthy.',
       input: `Generate a fun BlessYou Sneeze Wrapped summary for the date range "${stats.rangeLabel}" (${stats.startDate} to ${stats.endDate}). Here are the real aggregated stats:\n${statsSummary}`,
       response_format: {
@@ -183,15 +180,15 @@ const FORMAT_INSTRUCTIONS: Record<z.infer<typeof DisplayFormatSchema>, string> =
   scientific:
     'Format the user’s real sneeze stats as a crisp, tongue-in-cheek peer-reviewed Scientific Lab Report with Abstract, Observations, Data Table (plain aligned text), and Conclusion.',
   news:
-    'Format the user’s real sneeze stats as an urgent Breaking News Bulletin complete with Headline, Dateline, Lead Paragraph, On-the-Scene Quotes/Facts from the stats, and Sign-off.',
+    'Format the user’s real sneeze stats as an urgent Breaking News Bulletin complete with Headline, Dateline, Lead Paragraph, Key Facts from the stats, and Sign-off.',
   sports:
-    'Format the user’s real sneeze stats like an electrifying Sports Commentary Play-by-Play recap with Matchup Headline, Key Plays, Crowd Shock Stats, and Post-Game Takeaway.',
+    'Format the user’s real sneeze stats like an electrifying Sports Commentary Play-by-Play recap with Matchup Headline, Streaks, Peak Day Highlight, and Post-Game Takeaway.',
   weather:
-    'Format the user’s real sneeze stats as a lively Weather & Atmospheric Forecast ("Partly sneezy with scattered shock fronts"), including High/Low intensity, Outlook, and Advisory.',
+    'Format the user’s real sneeze stats as a lively Weather & Atmospheric Forecast ("Partly sneezy with scattered bursts"), including Daily Average, Busiest Weekday, Outlook, and Advisory.',
   poem:
-    'Format the user’s real sneeze stats as a witty, rhythmic rhyming poem (3-4 crisp stanzas) incorporating the real numbers and Shabbat/holiday counts accurately.',
+    'Format the user’s real sneeze stats as a witty, rhythmic rhyming poem (3-4 crisp stanzas) incorporating the real numbers and Shabbat/Chag counts accurately.',
   haiku:
-    'Format the user’s real sneeze stats as a curated trio of classic 5-7-5 Haikus (one on volume, one on triggers/intensity, one on shocked people or quiet Shabbat days).',
+    'Format the user’s real sneeze stats as a curated trio of classic 5-7-5 Haikus (one on volume, one on streak/weekday rhythm, one on quiet Shabbat/Chag days).',
   monologue:
     'Format the user’s real sneeze stats as a theatrical, over-the-top Dramatic Stage Monologue with concise stage directions in brackets.',
   social:
@@ -232,8 +229,9 @@ app.post('/api/gemini/display', async (req: Request, res: Response) => {
       system_instruction:
         `${instruction} ` +
         'Use plain, clean formatting with short section lines and NO markdown code fences or raw asterisks clutter. ' +
+        'Do NOT mention intensity ratings, triggers, reasons, or shocked people. ' +
         'Always stay faithful to the exact statistics provided — never invent numbers. ' +
-        'Include Shabbat/holiday minimalist sneeze counts accurately when shabbatSneezes > 0, acknowledging them respectfully as detail-free totals. ' +
+        'Include Shabbat/Chag minimalist sneeze counts accurately when shabbatSneezes > 0, acknowledging them respectfully as quiet daily totals. ' +
         'Keep the whole piece tight, fun, and easy to read on a phone screen (under 240 words).',
       input: `${userRequestLine}\nDate range: ${stats.rangeLabel} (${stats.startDate} to ${stats.endDate})\nStats JSON:\n${JSON.stringify(stats, null, 2)}`,
       store: false,

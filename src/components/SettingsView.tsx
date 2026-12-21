@@ -1,15 +1,7 @@
 import { useMemo, useState } from 'react';
-import {
-  Check,
-  Copy,
-  Download,
-  LogIn,
-  LogOut,
-  Plus,
-  Trash2,
-} from 'lucide-react';
-import { NoseIcon } from './NoseIcon';
-import { useSneeze } from './SneezeProvider';
+import { Check, Copy, Download, LogIn, LogOut, Plus, Trash2 } from 'lucide-react';
+import displayBannerArt from '../assets/images/display_studio_banner_1797791558912.jpg';
+import { requestDisplayFormat } from '../lib/aiClient';
 import {
   addDays,
   computeAggregatedStats,
@@ -18,8 +10,8 @@ import {
   getYearStartKey,
 } from '../lib/stats';
 import type { DisplayFormat } from '../types';
-
-const DISPLAY_BANNER_ART = '/src/assets/images/display_studio_banner_1797791558912.jpg';
+import { NoseIcon } from './NoseIcon';
+import { useSneeze } from './SneezeProvider';
 
 type SettingsTab = 'display' | 'general';
 type DisplayRange = 'today' | '7d' | '30d' | 'year';
@@ -62,7 +54,6 @@ export function SettingsView() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('display');
   const [bannerFailed, setBannerFailed] = useState(false);
 
-  // Display studio state
   const [displayRange, setDisplayRange] = useState<DisplayRange>('30d');
   const [format, setFormat] = useState<DisplayFormat>('sports');
   const [customPrompt, setCustomPrompt] = useState('');
@@ -71,7 +62,6 @@ export function SettingsView() {
   const [displayOutput, setDisplayOutput] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
-  // Holiday date picker
   const [newHolidayDate, setNewHolidayDate] = useState('');
 
   const { startDate, rangeLabel } = useMemo(() => {
@@ -98,20 +88,12 @@ export function SettingsView() {
     setDisplayError(null);
     setCopied(false);
     try {
-      const res = await fetch('/api/gemini/display', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          format,
-          customPrompt: format === 'custom' ? customPrompt.trim() : undefined,
-          stats,
-        }),
+      const content = await requestDisplayFormat({
+        format,
+        customPrompt: format === 'custom' ? customPrompt.trim() : undefined,
+        stats,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not generate stats display.');
-      }
-      setDisplayOutput(String(data.content || ''));
+      setDisplayOutput(content);
     } catch (err) {
       setDisplayError(err instanceof Error ? err.message : 'Generation failed.');
     } finally {
@@ -154,7 +136,6 @@ export function SettingsView() {
 
   return (
     <div className="max-w-5xl mx-auto px-4 md:px-6 pt-8 pb-24 md:pb-16 space-y-8">
-      {/* Header + Tabs */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b-2 border-[#111111] pb-5">
         <div>
           <p className="font-mono text-xs text-[#1D4ED8] font-semibold">Preferences &amp; AI Formats</p>
@@ -189,10 +170,8 @@ export function SettingsView() {
         </div>
       </div>
 
-      {/* --- DISPLAY TAB (GEMINI STATS FORMATTER) --- */}
       {activeTab === 'display' && (
         <div className="space-y-6">
-          {/* Banner */}
           <div className="poster-card overflow-hidden grid grid-cols-1 md:grid-cols-3 items-stretch">
             <div className="md:col-span-2 p-6 md:p-8 flex flex-col justify-center gap-2 bg-white">
               <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight">
@@ -205,7 +184,7 @@ export function SettingsView() {
             <div className="border-t-2 md:border-t-0 md:border-l-2 border-[#111111] bg-[#EFECE3] min-h-[130px]">
               {!bannerFailed ? (
                 <img
-                  src={DISPLAY_BANNER_ART}
+                  src={displayBannerArt}
                   alt="Pop-art risograph editorial collage representing broadcast, newsprint, and weather formats"
                   referrerPolicy="no-referrer"
                   onError={() => setBannerFailed(true)}
@@ -237,7 +216,6 @@ export function SettingsView() {
           ) : (
             <>
               <section className="poster-card p-5 md:p-7 space-y-6">
-                {/* Range Picker */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="text-sm font-bold text-[#111111]">Stats timeframe</p>
                   <div className="flex flex-wrap gap-2">
@@ -265,7 +243,6 @@ export function SettingsView() {
                   </div>
                 </div>
 
-                {/* Format Grid */}
                 <div className="space-y-2.5">
                   <p className="text-sm font-bold text-[#111111]">Choose a format</p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -292,7 +269,6 @@ export function SettingsView() {
                   </div>
                 </div>
 
-                {/* Custom Prompt Input */}
                 {format === 'custom' && (
                   <div>
                     <label htmlFor="custom-display-prompt" className="block text-xs font-bold text-[#52524E] mb-1.5">
@@ -312,7 +288,7 @@ export function SettingsView() {
 
                 <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[#D4CFC4]">
                   <p className="font-mono text-xs text-[#52524E] tabular-nums">
-                    {stats.totalSneezes} sneezes · {stats.detailedSneezes} detailed · {stats.shabbatSneezes} Shabbat/holiday
+                    {stats.totalSneezes} sneezes · {stats.regularSneezes} regular · {stats.shabbatSneezes} Shabbat/Chag
                   </p>
                   <button
                     type="button"
@@ -332,7 +308,6 @@ export function SettingsView() {
                 )}
               </section>
 
-              {/* Output Showcase Card */}
               {displayOutput && (
                 <article
                   className={`border-3 border-[#111111] shadow-[6px_6px_0px_#111111] p-6 md:p-9 space-y-5 animate-slide-up ${selectedFormatMeta.cardClass}`}
@@ -365,15 +340,13 @@ export function SettingsView() {
         </div>
       )}
 
-      {/* --- GENERAL TAB (SHABBAT / HOLIDAYS, EXPORT, ACCOUNT) --- */}
       {activeTab === 'general' && (
         <div className="space-y-6">
-          {/* Shabbat & Holiday Controls */}
           <section className="poster-card p-5 md:p-7 space-y-5">
             <div className="space-y-1">
-              <h2 className="text-xl font-extrabold tracking-tight">Shabbat &amp; Holiday mode</h2>
+              <h2 className="text-xl font-extrabold tracking-tight">Shabbat &amp; Chag mode</h2>
               <p className="text-sm text-[#52524E] leading-relaxed">
-                Every Saturday automatically switches BlessYou to the minimalist counter with no triggers, ratings, or shocked counts. You can also toggle holiday mode manually for today or schedule upcoming dates.
+                Every Saturday automatically switches BlessYou to the minimalist counter where you can select any day and record your total. You can also toggle holiday mode manually for today or schedule upcoming dates.
               </p>
             </div>
 
@@ -389,7 +362,7 @@ export function SettingsView() {
                         ? 'Automatic Saturday Shabbat mode is active.'
                         : isTodayHolidayOverride
                         ? 'Manual holiday mode is currently active.'
-                        : 'Standard detailed logging mode is active.'}
+                        : 'Standard one-tap logging mode is active.'}
                     </p>
                   </div>
                   {!isTodaySaturday && (
@@ -456,7 +429,6 @@ export function SettingsView() {
             )}
           </section>
 
-          {/* Data & Account */}
           <section className="poster-card p-5 md:p-7 space-y-5">
             <h2 className="text-xl font-extrabold tracking-tight">Account &amp; Data</h2>
 
@@ -483,7 +455,7 @@ export function SettingsView() {
                   <div>
                     <p className="text-sm font-bold text-[#111111]">Export sneeze history</p>
                     <p className="text-xs text-[#52524E]">
-                      Download all detailed logs and Shabbat/holiday counts as CSV.
+                      Download all logged sneezes and Shabbat/Chag counts as CSV.
                     </p>
                   </div>
                   <button

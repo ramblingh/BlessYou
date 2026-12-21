@@ -26,6 +26,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -45,16 +46,7 @@ import type {
   ShabbatMode,
   SneezeEvent,
   ToastNotice,
-  TriggerType,
 } from '../types';
-
-export interface LogSneezeInput {
-  intensity: number;
-  triggers: TriggerType[];
-  otherNote: string;
-  peopleShocked: number;
-  dateKey?: string;
-}
 
 interface SneezeContextValue {
   user: User | null;
@@ -80,9 +72,10 @@ interface SneezeContextValue {
   pushToast: (message: string, tone?: ToastNotice['tone'], undoAction?: () => void) => void;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
-  logSneeze: (input: LogSneezeInput) => Promise<void>;
-  deleteSneeze: (sneezeId: string) => Promise<void>;
-  setShabbatCount: (count: number, dateKey?: string) => Promise<void>;
+  logSneeze: (dateKey?: string) => void;
+  deleteSneeze: (sneezeId: string) => void;
+  setShabbatCount: (count: number, dateKey?: string) => void;
+  setDayTotal: (dateKey: string, targetCount: number) => void;
   toggleHolidayDate: (dateKey: string) => Promise<void>;
   addHolidayDate: (dateKey: string) => Promise<void>;
   removeHolidayDate: (dateKey: string) => Promise<void>;
@@ -110,13 +103,15 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
   const profileReadyRef = useRef<string | null>(null);
+  const shabbatDocKeysRef = useRef<Set<string>>(new Set());
+  const shabbatWriteQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const pendingSneezeCreatesRef = useRef<Map<string, Promise<void>>>(new Map());
   const [asyncError, setAsyncError] = useState<Error | null>(null);
 
   if (asyncError) {
     throw asyncError;
   }
 
-  // Keep todayKey fresh if app stays open past midnight
   const [todayKey, setTodayKey] = useState<string>(() => toLocalDateKey());
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -133,21 +128,23 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
   const pushToast = useCallback(
     (message: string, tone: ToastNotice['tone'] = 'neutral', undoAction?: () => void) => {
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-2), { id, message, tone, undoAction }]);
+      setToasts((prev) => [...prev.slice(-1), { id, message, tone, undoAction }]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, undoAction ? 5500 : 3200);
+      }, undoAction ? 4500 : 2600);
     },
     []
   );
 
-  // Auth listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
         profileReadyRef.current = null;
+        shabbatDocKeysRef.current.clear();
+        shabbatWriteQueueRef.current.clear();
+        pendingSneezeCreatesRef.current.clear();
         setSneezes([]);
         setShabbatDays([]);
         setHolidayDates([]);
@@ -157,7 +154,6 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, []);
 
-  // Ensure user profile doc exists & subscribe to user data
   const uid = user?.uid;
   useEffect(() => {
     if (!authReady || !uid) return;
@@ -171,6 +167,17 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
     const userPath = `users/${uid}`;
     const sneezesPath = `users/${uid}/sneezes`;
     const shabbatPath = `users/${uid}/shabbatDays`;
+
+    // Subscribe to data listeners immediately in parallel with profile check
+    // so logging/rendering is fast from the first moment.
+    let sneezesLoaded = false;
+    let shabbatLoaded = false;
+
+    const finishLoadingCheck = () => {
+      if (sneezesLoaded && shabbatLoaded) {
+        setDataLoading(false);
+      }
+    };
 
     const init = async () => {
       try {
@@ -205,7 +212,9 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
           if (docSnap.exists()) {
             const data = docSnap.data();
             const list = Array.isArray(data.holidayDates)
-              ? data.holidayDates.filter((d): d is string => typeof d === 'string' && DATE_KEY_PATTERN.test(d))
+              ? data.holidayDates.filter(
+                  (d): d is string => typeof d === 'string' && DATE_KEY_PATTERN.test(d)
+                )
               : [];
             setHolidayDates(list);
           }
@@ -218,15 +227,6 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
           }
         }
       );
-
-      let sneezesLoaded = false;
-      let shabbatLoaded = false;
-
-      const finishLoadingCheck = () => {
-        if (sneezesLoaded && shabbatLoaded) {
-          setDataLoading(false);
-        }
-      };
 
       const sneezesQuery = query(
         collection(db, 'users', uid, 'sneezes'),
@@ -245,10 +245,6 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
               uid: d.uid,
               dateKey: d.dateKey,
               occurredAtIso: d.occurredAtIso,
-              intensity: Number(d.intensity) || 1,
-              triggers: Array.isArray(d.triggers) ? d.triggers : ['unknown'],
-              otherNote: typeof d.otherNote === 'string' ? d.otherNote : '',
-              peopleShocked: Number(d.peopleShocked) || 0,
               createdAt: d.createdAt,
               updatedAt: d.updatedAt,
             });
@@ -277,8 +273,10 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
         shabbatQuery,
         (snapshot) => {
           const items: ShabbatDay[] = [];
+          const keys = new Set<string>();
           snapshot.forEach((docSnap) => {
             const d = docSnap.data();
+            keys.add(docSnap.id);
             items.push({
               dateKey: docSnap.id,
               uid: d.uid,
@@ -288,6 +286,7 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
               updatedAt: d.updatedAt,
             });
           });
+          shabbatDocKeysRef.current = keys;
           items.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
           setShabbatDays(items);
           shabbatLoaded = true;
@@ -342,7 +341,11 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
     if (!snap.exists()) {
       await setDoc(ref, {
         uid: currentUid,
-        displayName: (auth.currentUser?.displayName || auth.currentUser?.email?.split('@')[0] || 'Sneezer').slice(0, 120),
+        displayName: (
+          auth.currentUser?.displayName ||
+          auth.currentUser?.email?.split('@')[0] ||
+          'Sneezer'
+        ).slice(0, 120),
         holidayDates: [],
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -351,77 +354,109 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
     profileReadyRef.current = currentUid;
   }, []);
 
-  const deleteSneeze = useCallback(
-    async (sneezeId: string) => {
-      if (!uid) return;
-      const path = `users/${uid}/sneezes/${sneezeId}`;
+  const logBackgroundError = useCallback(
+    (err: unknown, op: OperationType, path: string) => {
       try {
-        await deleteDoc(doc(db, 'users', uid, 'sneezes', sneezeId));
-        pushToast('Sneeze entry removed.', 'neutral');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
+        handleFirestoreError(err, op, path);
+      } catch (wrapped) {
+        const msg = wrapped instanceof Error ? wrapped.message : String(wrapped);
+        console.error('Background Firestore write failed:', msg);
       }
     },
-    [uid, pushToast]
+    []
   );
 
+  const enqueueShabbatWrite = useCallback(
+    (dateKey: string, task: () => Promise<void>) => {
+      const prev = shabbatWriteQueueRef.current.get(dateKey) ?? Promise.resolve();
+      const next = prev.catch(() => undefined).then(task);
+      shabbatWriteQueueRef.current.set(dateKey, next);
+      void next.finally(() => {
+        if (shabbatWriteQueueRef.current.get(dateKey) === next) {
+          shabbatWriteQueueRef.current.delete(dateKey);
+        }
+      });
+    },
+    []
+  );
+
+  const deleteSneeze = useCallback(
+    (sneezeId: string) => {
+      if (!uid) return;
+      const path = `users/${uid}/sneezes/${sneezeId}`;
+      // Instant optimistic removal
+      setSneezes((prev) => prev.filter((s) => s.id !== sneezeId));
+      void (async () => {
+        try {
+          const pendingCreate = pendingSneezeCreatesRef.current.get(sneezeId);
+          if (pendingCreate) {
+            await pendingCreate.catch(() => undefined);
+          }
+          await deleteDoc(doc(db, 'users', uid, 'sneezes', sneezeId));
+        } catch (err) {
+          pushToast('Could not remove sneeze.', 'error');
+          logBackgroundError(err, OperationType.DELETE, path);
+        }
+      })();
+    },
+    [uid, pushToast, logBackgroundError]
+  );
+
+  // Instant optimistic +1 sneeze log (no blocking wait on Firestore round-trip)
   const logSneeze = useCallback(
-    async (input: LogSneezeInput) => {
+    (dateKeyArg?: string) => {
       if (!uid) {
         pushToast('Sign in with Google to save sneezes.', 'error');
         return;
       }
       const sneezeId = makeSneezeId();
-      const dateKey = input.dateKey && DATE_KEY_PATTERN.test(input.dateKey) ? input.dateKey : todayKey;
-      const clampedIntensity = Math.min(5, Math.max(1, Math.round(input.intensity)));
-      const clampedShocked = Math.min(500, Math.max(0, Math.round(input.peopleShocked)));
-      const validTriggers: TriggerType[] = Array.from(
-        new Set(
-          input.triggers.filter((t): t is TriggerType =>
-            t === 'light' || t === 'food' || t === 'other' || t === 'unknown'
-          )
-        )
-      ).slice(0, 4);
-      const triggers: TriggerType[] = validTriggers.length > 0 ? validTriggers : ['unknown'];
-      const otherNote = triggers.includes('other') ? input.otherNote.trim().slice(0, 120) : '';
-
+      const dateKey = dateKeyArg && DATE_KEY_PATTERN.test(dateKeyArg) ? dateKeyArg : todayKey;
       const occurredAtIso =
-        dateKey === todayKey
-          ? new Date().toISOString()
-          : `${dateKey}T12:00:00.000Z`;
+        dateKey === todayKey ? new Date().toISOString() : `${dateKey}T12:00:00.000Z`;
 
+      const optimisticEvent: SneezeEvent = {
+        id: sneezeId,
+        uid,
+        dateKey,
+        occurredAtIso,
+      };
+
+      // Update UI immediately
+      setSneezes((prev) => [optimisticEvent, ...prev]);
+      pushToast(
+        dateKey === todayKey ? 'Bless you! +1 logged.' : `Logged for ${dateKey}.`,
+        'success',
+        () => deleteSneeze(sneezeId)
+      );
+
+      // Persist in background
       const path = `users/${uid}/sneezes/${sneezeId}`;
-      try {
-        await ensureProfileExists(uid);
-        await setDoc(doc(db, 'users', uid, 'sneezes', sneezeId), {
-          uid,
-          dateKey,
-          occurredAtIso,
-          intensity: clampedIntensity,
-          triggers,
-          otherNote,
-          peopleShocked: clampedShocked,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        pushToast(
-          dateKey === todayKey
-            ? 'Bless you! Sneeze logged.'
-            : `Sneeze logged for ${dateKey}.`,
-          'success',
-          () => {
-            void deleteSneeze(sneezeId);
-          }
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      const createPromise = (async () => {
+        try {
+          await ensureProfileExists(uid);
+          await setDoc(doc(db, 'users', uid, 'sneezes', sneezeId), {
+            uid,
+            dateKey,
+            occurredAtIso,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          setSneezes((prev) => prev.filter((s) => s.id !== sneezeId));
+          pushToast('Could not save sneeze. Please check connection.', 'error');
+          logBackgroundError(err, OperationType.CREATE, path);
+        } finally {
+          pendingSneezeCreatesRef.current.delete(sneezeId);
+        }
+      })();
+      pendingSneezeCreatesRef.current.set(sneezeId, createPromise);
     },
-    [uid, todayKey, ensureProfileExists, pushToast, deleteSneeze]
+    [uid, todayKey, ensureProfileExists, pushToast, deleteSneeze, logBackgroundError]
   );
 
+  // Instant optimistic daily tally update (serialized per day to prevent rapid-tap races)
   const setShabbatCount = useCallback(
-    async (rawCount: number, dateKeyArg?: string) => {
+    (rawCount: number, dateKeyArg?: string) => {
       if (!uid) {
         pushToast('Sign in with Google to save your count.', 'error');
         return;
@@ -429,43 +464,150 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
       const dateKey = dateKeyArg && DATE_KEY_PATTERN.test(dateKeyArg) ? dateKeyArg : todayKey;
       const count = Math.min(500, Math.max(0, Math.round(rawCount)));
       const mode: ShabbatMode = isSaturdayDateKey(dateKey) ? 'saturday' : 'holiday';
-      const path = `users/${uid}/shabbatDays/${dateKey}`;
 
-      try {
-        await ensureProfileExists(uid);
-        const ref = doc(db, 'users', uid, 'shabbatDays', dateKey);
-        const existingSnap = await getDoc(ref);
-        if (!existingSnap.exists()) {
-          await setDoc(ref, {
-            uid,
-            dateKey,
-            count,
-            mode,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await updateDoc(ref, {
-            count,
-            mode,
-            updatedAt: serverTimestamp(),
-          });
+      // Instant optimistic state update
+      setShabbatDays((prev) => {
+        const idx = prev.findIndex((d) => d.dateKey === dateKey);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], count, mode };
+          return next;
         }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      }
+        return [{ dateKey, uid, count, mode }, ...prev].sort((a, b) =>
+          b.dateKey.localeCompare(a.dateKey)
+        );
+      });
+
+      const path = `users/${uid}/shabbatDays/${dateKey}`;
+      enqueueShabbatWrite(dateKey, async () => {
+        try {
+          await ensureProfileExists(uid);
+          const ref = doc(db, 'users', uid, 'shabbatDays', dateKey);
+          if (shabbatDocKeysRef.current.has(dateKey)) {
+            await updateDoc(ref, {
+              count,
+              mode,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(ref, {
+              uid,
+              dateKey,
+              count,
+              mode,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            shabbatDocKeysRef.current.add(dateKey);
+          }
+        } catch (err) {
+          pushToast('Could not save count. Please check connection.', 'error');
+          logBackgroundError(err, OperationType.WRITE, path);
+        }
+      });
     },
-    [uid, todayKey, ensureProfileExists, pushToast]
+    [uid, todayKey, ensureProfileExists, pushToast, enqueueShabbatWrite, logBackgroundError]
+  );
+
+  // Set exact total for ANY day (regular, Shabbat, or Chag) cleanly & instantly
+  const setDayTotal = useCallback(
+    (dateKeyArg: string, rawTarget: number) => {
+      if (!uid) {
+        pushToast('Sign in with Google to edit counts.', 'error');
+        return;
+      }
+      const dateKey = DATE_KEY_PATTERN.test(dateKeyArg) ? dateKeyArg : todayKey;
+      const target = Math.min(500, Math.max(0, Math.round(rawTarget)));
+      const mode: ShabbatMode = isSaturdayDateKey(dateKey) ? 'saturday' : 'holiday';
+
+      const regularForDay = sneezes.filter((s) => s.dateKey === dateKey);
+      const currentRegular = regularForDay.length;
+      const hasShabbatDocOptimistic = shabbatDocKeysRef.current.has(dateKey);
+
+      // Compute optimal update:
+      // - If target >= currentRegular, keep existing individual regular docs and store any remainder in shabbatDays doc.
+      // - If target < currentRegular, delete the excess regular docs and zero out shabbatDays doc if it existed.
+      const nextShabbatCount = target >= currentRegular ? target - currentRegular : 0;
+      const docsToDelete =
+        target < currentRegular ? regularForDay.slice(0, currentRegular - target) : [];
+      const shouldWriteShabbatOptimistic = hasShabbatDocOptimistic || nextShabbatCount > 0;
+
+      // Optimistic state update
+      if (docsToDelete.length > 0) {
+        const delIds = new Set(docsToDelete.map((d) => d.id));
+        setSneezes((prev) => prev.filter((s) => !delIds.has(s.id)));
+      }
+      if (shouldWriteShabbatOptimistic) {
+        setShabbatDays((prev) => {
+          const idx = prev.findIndex((d) => d.dateKey === dateKey);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = { ...next[idx], count: nextShabbatCount, mode };
+            return next;
+          }
+          return [{ dateKey, uid, count: nextShabbatCount, mode }, ...prev].sort((a, b) =>
+            b.dateKey.localeCompare(a.dateKey)
+          );
+        });
+      }
+
+      pushToast(`Updated ${dateKey} to ${target}.`, 'success');
+
+      // Single atomic Firestore batch write serialized per day
+      enqueueShabbatWrite(dateKey, async () => {
+        try {
+          await ensureProfileExists(uid);
+          for (const d of docsToDelete) {
+            const pendingCreate = pendingSneezeCreatesRef.current.get(d.id);
+            if (pendingCreate) {
+              await pendingCreate.catch(() => undefined);
+            }
+          }
+          const hasShabbatDoc = shabbatDocKeysRef.current.has(dateKey);
+          const shouldWriteShabbat = hasShabbatDoc || nextShabbatCount > 0;
+          const batch = writeBatch(db);
+          for (const d of docsToDelete) {
+            batch.delete(doc(db, 'users', uid, 'sneezes', d.id));
+          }
+          if (shouldWriteShabbat) {
+            const ref = doc(db, 'users', uid, 'shabbatDays', dateKey);
+            if (hasShabbatDoc) {
+              batch.update(ref, {
+                count: nextShabbatCount,
+                mode,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              batch.set(ref, {
+                uid,
+                dateKey,
+                count: nextShabbatCount,
+                mode,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+          await batch.commit();
+          if (shouldWriteShabbat) {
+            shabbatDocKeysRef.current.add(dateKey);
+          }
+        } catch (err) {
+          pushToast('Could not update day total.', 'error');
+          logBackgroundError(err, OperationType.WRITE, `users/${uid}/shabbatDays/${dateKey}`);
+        }
+      });
+    },
+    [uid, todayKey, sneezes, ensureProfileExists, pushToast, enqueueShabbatWrite, logBackgroundError]
   );
 
   const persistHolidayDates = useCallback(
     async (nextDates: string[]) => {
       if (!uid) return;
-      const sanitized = Array.from(
-        new Set(nextDates.filter((d) => DATE_KEY_PATTERN.test(d)))
-      )
+      const sanitized = Array.from(new Set(nextDates.filter((d) => DATE_KEY_PATTERN.test(d))))
         .sort()
         .slice(0, 60);
+      setHolidayDates(sanitized);
       const path = `users/${uid}`;
       try {
         await ensureProfileExists(uid);
@@ -531,23 +673,23 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
     return match ? match.count : 0;
   }, [shabbatDays, todayKey]);
 
-  const todayDetailedCount = useMemo(
+  const todayRegularCount = useMemo(
     () => sneezes.filter((s) => s.dateKey === todayKey).length,
     [sneezes, todayKey]
   );
 
   const todayCount = useMemo(
-    () => todayDetailedCount + todayShabbatCount,
-    [todayDetailedCount, todayShabbatCount]
+    () => todayRegularCount + todayShabbatCount,
+    [todayRegularCount, todayShabbatCount]
   );
 
   const currentYearPrefix = todayKey.slice(0, 4);
   const yearTotal = useMemo(() => {
-    const detailed = sneezes.filter((s) => s.dateKey.startsWith(currentYearPrefix)).length;
+    const regular = sneezes.filter((s) => s.dateKey.startsWith(currentYearPrefix)).length;
     const shabbat = shabbatDays
       .filter((d) => d.dateKey.startsWith(currentYearPrefix))
       .reduce((acc, d) => acc + d.count, 0);
-    return detailed + shabbat;
+    return regular + shabbat;
   }, [sneezes, shabbatDays, currentYearPrefix]);
 
   const currentDayOfYear = useMemo(() => getDayOfYear(new Date()), [todayKey]);
@@ -584,6 +726,7 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
       logSneeze,
       deleteSneeze,
       setShabbatCount,
+      setDayTotal,
       toggleHolidayDate,
       addHolidayDate,
       removeHolidayDate,
@@ -615,6 +758,7 @@ export function SneezeProvider({ children }: { children: ReactNode }) {
       logSneeze,
       deleteSneeze,
       setShabbatCount,
+      setDayTotal,
       toggleHolidayDate,
       addHolidayDate,
       removeHolidayDate,

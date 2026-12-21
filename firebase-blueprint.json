@@ -34,8 +34,8 @@
       "required": ["uid", "displayName", "holidayDates", "createdAt", "updatedAt"]
     },
     "SneezeEvent": {
-      "title": "Detailed Sneeze Event",
-      "description": "A single sneeze logged on a non-Shabbat, non-holiday day with intensity, triggers, and people shocked.",
+      "title": "Sneeze Event",
+      "description": "A single sneeze timestamped to a local calendar date.",
       "type": "object",
       "properties": {
         "uid": {
@@ -55,23 +55,6 @@
           "description": "Local/UTC ISO timestamp when the sneeze occurred.",
           "maxLength": 40
         },
-        "intensity": {
-          "type": "integer",
-          "description": "Sneeze intensity rating from 1 (mild) to 5 (explosive)."
-        },
-        "triggers": {
-          "type": "array",
-          "description": "1 to 4 trigger categories chosen from light, food, other, unknown."
-        },
-        "otherNote": {
-          "type": "string",
-          "description": "Optional brief note when 'other' trigger is selected.",
-          "maxLength": 120
-        },
-        "peopleShocked": {
-          "type": "integer",
-          "description": "Number of bystanders startled by the sneeze (0 to 500)."
-        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -83,21 +66,11 @@
           "description": "Server timestamp set on create and update."
         }
       },
-      "required": [
-        "uid",
-        "dateKey",
-        "occurredAtIso",
-        "intensity",
-        "triggers",
-        "otherNote",
-        "peopleShocked",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["uid", "dateKey", "occurredAtIso", "createdAt", "updatedAt"]
     },
     "ShabbatDay": {
       "title": "Shabbat or Holiday Daily Tally",
-      "description": "Minimalist daily sneeze count recorded on Saturdays or manually toggled holidays with zero granular details.",
+      "description": "Minimalist daily sneeze count recorded on Saturdays, holidays, or backfilled totals.",
       "type": "object",
       "properties": {
         "uid": {
@@ -114,12 +87,12 @@
         },
         "count": {
           "type": "integer",
-          "description": "Total sneezes on this Shabbat or holiday (0 to 500)."
+          "description": "Total sneezes on this day (0 to 500)."
         },
         "mode": {
           "type": "string",
           "enum": ["saturday", "holiday"],
-          "description": "Indicates automatic Saturday Shabbat mode or manual holiday toggle."
+          "description": "Indicates automatic Saturday Shabbat mode or manual holiday/backfill toggle."
         },
         "createdAt": {
           "type": "string",
@@ -142,11 +115,11 @@
     },
     "/users/{userId}/sneezes/{sneezeId}": {
       "schema": { "$ref": "#/entities/SneezeEvent" },
-      "description": "Per-user subcollection of detailed sneeze logs."
+      "description": "Per-user subcollection of minimal sneeze event logs."
     },
     "/users/{userId}/shabbatDays/{dateKey}": {
       "schema": { "$ref": "#/entities/ShabbatDay" },
-      "description": "Per-user subcollection of minimalist Saturday/holiday daily sneeze tallies."
+      "description": "Per-user subcollection of Saturday/holiday daily sneeze tallies."
     }
   }
 }

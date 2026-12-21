@@ -13,17 +13,18 @@ import { useSneeze } from './SneezeProvider';
 import {
   addDays,
   buildDailySeries,
+  buildWeekdaySeries,
   buildWeeklySeries,
   computeAggregatedStats,
   formatDisplayDate,
   formatTimeShort,
 } from '../lib/stats';
-import { INTENSITY_LABELS, TRIGGER_OPTIONS, type AppView } from '../types';
+import type { AppView } from '../types';
 
 type TrendMode = 'daily' | 'weekly';
 type DailyWindow = 7 | 14 | 30;
 type WeeklyWindow = 8 | 12;
-type HistoryFilter = 'all' | 'detailed' | 'shabbat';
+type HistoryFilter = 'all' | 'regular' | 'shabbat';
 
 interface TrendsViewProps {
   onNavigate: (view: AppView) => void;
@@ -80,44 +81,23 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
     () =>
       (mode === 'daily' ? dailyData : weeklyData).map((pt) => ({
         label: pt.label,
-        detailed: pt.detailed,
+        regular: pt.regular,
         shabbat: pt.shabbat,
         total: pt.total,
       })),
     [mode, dailyData, weeklyData]
   );
 
-  const triggerChartData = useMemo(
-    () =>
-      TRIGGER_OPTIONS.map((t) => ({
-        name: t.label,
-        count: stats.triggerCounts[t.value] || 0,
-      })),
-    [stats.triggerCounts]
-  );
-
-  const intensityChartData = useMemo(
-    () =>
-      [1, 2, 3, 4, 5].map((lvl) => ({
-        level: String(lvl),
-        label: INTENSITY_LABELS[lvl],
-        count: stats.intensityCounts[String(lvl)] || 0,
-      })),
-    [stats.intensityCounts]
-  );
+  const weekdayChartData = useMemo(() => buildWeekdaySeries(stats), [stats]);
 
   const unifiedHistory = useMemo(() => {
     type Row =
       | {
-          kind: 'detailed';
+          kind: 'regular';
           id: string;
           sortKey: string;
           dateKey: string;
           timeLabel: string;
-          intensity: number;
-          triggers: string[];
-          otherNote: string;
-          peopleShocked: number;
         }
       | {
           kind: 'shabbat';
@@ -129,18 +109,14 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
         };
 
     const rows: Row[] = [];
-    if (historyFilter === 'all' || historyFilter === 'detailed') {
+    if (historyFilter === 'all' || historyFilter === 'regular') {
       for (const s of sneezes) {
         rows.push({
-          kind: 'detailed',
+          kind: 'regular',
           id: s.id,
           sortKey: `${s.dateKey}T${s.occurredAtIso || '00:00'}`,
           dateKey: s.dateKey,
           timeLabel: formatTimeShort(s.occurredAtIso),
-          intensity: s.intensity,
-          triggers: s.triggers,
-          otherNote: s.otherNote,
-          peopleShocked: s.peopleShocked,
         });
       }
     }
@@ -167,14 +143,14 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
               formatDisplayDate(r.dateKey).toLowerCase().includes(q) ||
               r.mode.includes(q) ||
               'shabbat'.includes(q) ||
-              'holiday'.includes(q)
+              'holiday'.includes(q) ||
+              'chag'.includes(q)
             );
           }
           return (
             r.dateKey.includes(q) ||
             formatDisplayDate(r.dateKey).toLowerCase().includes(q) ||
-            r.triggers.join(' ').toLowerCase().includes(q) ||
-            r.otherNote.toLowerCase().includes(q)
+            'sneeze'.includes(q)
           );
         })
       : rows;
@@ -191,7 +167,7 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
             Trends &amp; History
           </h1>
           <p className="text-sm md:text-base text-[#52524E] max-w-md mx-auto">
-            Sign in with Google to view your daily and weekly sneeze graphs, trigger breakdowns, and Shabbat totals across devices.
+            Sign in with Google to view your daily and weekly sneeze graphs, streaks, and Shabbat totals across devices.
           </p>
           <button
             type="button"
@@ -296,15 +272,15 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
           </p>
         </div>
         <div className="poster-card-sm p-4 md:p-5">
-          <p className="text-xs font-bold text-[#52524E]">Shabbat / Holiday</p>
+          <p className="text-xs font-bold text-[#52524E]">Shabbat / Chag</p>
           <p className="font-mono text-3xl md:text-4xl font-bold tabular-nums mt-1">
             {dataLoading ? '—' : stats.shabbatSneezes}
           </p>
         </div>
         <div className="poster-card-sm p-4 md:p-5">
-          <p className="text-xs font-bold text-[#52524E]">People shocked</p>
+          <p className="text-xs font-bold text-[#52524E]">Peak day</p>
           <p className="font-mono text-3xl md:text-4xl font-bold tabular-nums mt-1 text-[#E6392E]">
-            {dataLoading ? '—' : stats.totalShocked}
+            {dataLoading ? '—' : stats.peakDay ? stats.peakDay.count : 0}
           </p>
         </div>
       </div>
@@ -317,17 +293,17 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
               {mode === 'daily' ? `Daily trend · last ${dailyWindow} days` : `Weekly trend · last ${weeklyWindow} weeks`}
             </h2>
             <p className="text-xs text-[#52524E] mt-0.5">
-              Blue bars are detailed logs; yellow bars are minimalist Shabbat / holiday counts.
+              Blue bars are regular sneezes; yellow bars are Shabbat / Chag and backfilled daily counts.
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs font-semibold text-[#111111]">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 bg-[#1D4ED8] border border-[#111111]" />
-              Detailed
+              Regular
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 bg-[#FACC15] border border-[#111111]" />
-              Shabbat / Holiday
+              Shabbat / Chag
             </span>
           </div>
         </div>
@@ -374,80 +350,33 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
                     fontSize: '12px',
                   }}
                 />
-                <Bar dataKey="detailed" name="Detailed" stackId="a" fill="#1D4ED8" stroke="#111111" strokeWidth={1.5} />
-                <Bar dataKey="shabbat" name="Shabbat / Holiday" stackId="a" fill="#FACC15" stroke="#111111" strokeWidth={1.5} />
+                <Bar dataKey="regular" name="Regular" stackId="a" fill="#1D4ED8" stroke="#111111" strokeWidth={1.5} />
+                <Bar dataKey="shabbat" name="Shabbat / Chag" stackId="a" fill="#FACC15" stroke="#111111" strokeWidth={1.5} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         )}
       </section>
 
-      {/* Secondary Breakdowns */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section className="poster-card p-5 md:p-6 space-y-4">
+      {/* Weekday Rhythm & Streak Summary */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <section className="poster-card p-5 md:p-6 space-y-4 lg:col-span-2">
           <div>
-            <h2 className="text-lg font-extrabold tracking-tight">Triggers breakdown</h2>
+            <h2 className="text-lg font-extrabold tracking-tight">Day-of-week rhythm</h2>
             <p className="text-xs text-[#52524E]">
-              Detailed logs only ({stats.detailedSneezes} sneezes in selected range)
+              Total sneezes by weekday in {stats.rangeLabel.toLowerCase()}
+              {stats.busiestWeekday ? ` · Busiest: ${stats.busiestWeekday}` : ''}
             </p>
           </div>
           <div className="h-52 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
-                data={triggerChartData}
-                layout="vertical"
-                margin={{ top: 4, right: 16, left: 8, bottom: 4 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2DDD2" horizontal={false} />
-                <XAxis
-                  type="number"
-                  allowDecimals={false}
-                  tick={{ fontSize: 11, fill: '#52524E', fontFamily: 'JetBrains Mono' }}
-                  axisLine={{ stroke: '#111111', strokeWidth: 2 }}
-                  tickLine={false}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  width={68}
-                  tick={{ fontSize: 12, fill: '#111111', fontWeight: 600 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  cursor={{ fill: '#EFECE3' }}
-                  contentStyle={{
-                    border: '2px solid #111111',
-                    borderRadius: '0px',
-                    boxShadow: '3px 3px 0px #111111',
-                    fontFamily: 'JetBrains Mono',
-                    fontSize: '12px',
-                  }}
-                />
-                <Bar dataKey="count" name="Sneezes" fill="#E6392E" stroke="#111111" strokeWidth={1.5} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-
-        <section className="poster-card p-5 md:p-6 space-y-4">
-          <div>
-            <h2 className="text-lg font-extrabold tracking-tight">Intensity distribution</h2>
-            <p className="text-xs text-[#52524E]">
-              Scale 1 to 5
-              <span className="mx-1.5">·</span>
-              Average {stats.avgIntensity > 0 ? stats.avgIntensity.toFixed(2) : '—'}
-            </p>
-          </div>
-          <div className="h-52 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={intensityChartData}
+                data={weekdayChartData}
                 margin={{ top: 4, right: 8, left: -20, bottom: 4 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2DDD2" vertical={false} />
                 <XAxis
-                  dataKey="level"
+                  dataKey="day"
                   tick={{ fontSize: 12, fill: '#111111', fontFamily: 'JetBrains Mono', fontWeight: 700 }}
                   axisLine={{ stroke: '#111111', strokeWidth: 2 }}
                   tickLine={false}
@@ -468,10 +397,37 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
                     fontSize: '12px',
                   }}
                 />
-                <Bar dataKey="count" name="Sneezes" fill="#111111" />
+                <Bar dataKey="count" name="Sneezes" fill="#E6392E" stroke="#111111" strokeWidth={1.5} />
               </BarChart>
             </ResponsiveContainer>
           </div>
+        </section>
+
+        <section className="poster-card p-5 md:p-6 flex flex-col justify-between gap-4 bg-[#111111] text-white">
+          <div className="space-y-4">
+            <h2 className="text-lg font-extrabold tracking-tight">Streak snapshot</h2>
+            <div>
+              <p className="text-xs text-white/70">Longest active streak</p>
+              <p className="font-mono text-4xl font-bold tabular-nums text-[#FACC15] mt-1">
+                {stats.longestStreakDays} {stats.longestStreakDays === 1 ? 'day' : 'days'}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-4 pt-4 border-t border-white/20">
+              <div>
+                <p className="text-xs text-white/70">Active days</p>
+                <p className="font-mono text-2xl font-bold tabular-nums mt-0.5">{stats.activeDays}</p>
+              </div>
+              <div>
+                <p className="text-xs text-white/70">Clear days</p>
+                <p className="font-mono text-2xl font-bold tabular-nums mt-0.5">{stats.quietDays}</p>
+              </div>
+            </div>
+          </div>
+          {stats.peakDay && (
+            <p className="font-mono text-xs text-white/75 pt-3 border-t border-white/20">
+              Top date: {formatDisplayDate(stats.peakDay.dateKey)} ({stats.peakDay.count})
+            </p>
+          )}
         </section>
       </div>
 
@@ -481,18 +437,18 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
           <h2 className="text-lg font-extrabold tracking-tight">History log</h2>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 sm:w-52">
+            <div className="relative flex-1 sm:w-48">
               <Search className="w-4 h-4 text-[#52524E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search trigger or date"
+                placeholder="Search date"
                 className="w-full h-10 pl-9 pr-3 bg-white border-2 border-[#111111] text-xs font-medium focus:outline-none focus:border-[#1D4ED8]"
               />
             </div>
             <div className="inline-flex border-2 border-[#111111] bg-white">
-              {(['all', 'detailed', 'shabbat'] as HistoryFilter[]).map((f, idx) => (
+              {(['all', 'regular', 'shabbat'] as HistoryFilter[]).map((f, idx) => (
                 <button
                   key={f}
                   type="button"
@@ -529,19 +485,17 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
                       </div>
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-[#111111] truncate">
-                          {row.mode === 'holiday' ? 'Holiday tally' : 'Shabbat tally'} · {row.count} sneezes
+                          {row.mode === 'holiday' ? 'Chag / daily tally' : 'Shabbat tally'} · {row.count}
                         </p>
                         <p className="text-xs font-mono text-[#52524E] tabular-nums">
                           {formatDisplayDate(row.dateKey)}
-                          <span className="mx-1.5">·</span>
-                          minimalist day (no details logged)
                         </p>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => void setShabbatCount(0, row.dateKey)}
-                      aria-label={`Clear ${row.dateKey} Shabbat count`}
+                      aria-label={`Clear ${row.dateKey} count`}
                       className="min-h-[44px] min-w-[44px] flex items-center justify-center text-[#52524E] hover:text-[#E6392E] cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -551,20 +505,13 @@ export function TrendsView({ onNavigate }: TrendsViewProps) {
                   <>
                     <div className="flex items-center gap-4 min-w-0">
                       <div className="w-11 h-11 shrink-0 bg-[#1D4ED8] border-2 border-[#111111] text-white font-mono text-base font-bold flex items-center justify-center tabular-nums">
-                        {row.intensity}
+                        1
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#111111] truncate">
-                          {INTENSITY_LABELS[row.intensity] || 'Medium'} sneeze
-                          {row.otherNote ? ` — ${row.otherNote}` : ''}
-                        </p>
+                        <p className="text-sm font-bold text-[#111111] truncate">Sneeze logged</p>
                         <p className="text-xs font-mono text-[#52524E] tabular-nums truncate">
                           {formatDisplayDate(row.dateKey)}
-                          {row.timeLabel ? ` ${row.timeLabel}` : ''}
-                          <span className="mx-1.5">·</span>
-                          {row.triggers.join(', ')}
-                          <span className="mx-1.5">·</span>
-                          {row.peopleShocked} shocked
+                          {row.timeLabel ? ` · ${row.timeLabel}` : ''}
                         </p>
                       </div>
                     </div>

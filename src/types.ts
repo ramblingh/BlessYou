@@ -1,20 +1,3 @@
-export type TriggerType = 'light' | 'food' | 'other' | 'unknown';
-
-export const TRIGGER_OPTIONS: { value: TriggerType; label: string }[] = [
-  { value: 'light', label: 'Light' },
-  { value: 'food', label: 'Food' },
-  { value: 'other', label: 'Other' },
-  { value: 'unknown', label: 'Unknown' },
-];
-
-export const INTENSITY_LABELS: Record<number, string> = {
-  1: 'Soft',
-  2: 'Mild',
-  3: 'Medium',
-  4: 'Strong',
-  5: 'Explosive',
-};
-
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -28,10 +11,6 @@ export interface SneezeEvent {
   uid: string;
   dateKey: string;
   occurredAtIso: string;
-  intensity: number;
-  triggers: TriggerType[];
-  otherNote: string;
-  peopleShocked: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -65,32 +44,29 @@ export interface AggregatedStats {
   startDate: string;
   endDate: string;
   totalSneezes: number;
-  detailedSneezes: number;
+  regularSneezes: number;
   shabbatSneezes: number;
   shabbatDaysLogged: number;
   holidayDaysLogged: number;
   activeDays: number;
+  longestStreakDays: number;
+  quietDays: number;
   totalDaysInRange: number;
   avgPerDay: number;
-  avgIntensity: number;
-  maxIntensity: number;
-  totalShocked: number;
-  maxShockedSingle: number;
-  triggerCounts: Record<TriggerType, number>;
-  intensityCounts: Record<string, number>;
+  dayOfWeekCounts: Record<string, number>;
+  busiestWeekday: string | null;
   peakDay: {
     dateKey: string;
     count: number;
     isShabbat: boolean;
   } | null;
-  recentOtherNotes: string[];
 }
 
 export type WrappedSlideKind =
   | 'cover'
   | 'volume'
-  | 'triggers'
-  | 'shocked'
+  | 'streak'
+  | 'peak'
   | 'shabbat'
   | 'finale';
 

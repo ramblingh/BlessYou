@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
@@ -6,9 +6,10 @@ import {
   ChevronRight,
   LogIn,
   Minus,
+  Pencil,
   Plus,
-  Trash2,
 } from 'lucide-react';
+import shabbatArt from '../assets/images/shabbat_minimal_art_1797791555980.jpg';
 import { NoseIcon } from './NoseIcon';
 import { useSneeze } from './SneezeProvider';
 import { QuickLogModal } from './QuickLogModal';
@@ -16,12 +17,9 @@ import {
   addDays,
   formatDisplayDate,
   formatLongDate,
-  formatTimeShort,
   isSaturdayDateKey,
 } from '../lib/stats';
-import { INTENSITY_LABELS, type AppView } from '../types';
-
-const SHABBAT_ART = '/src/assets/images/shabbat_minimal_art_1797791555980.jpg';
+import type { AppView } from '../types';
 
 interface TodayViewProps {
   onNavigate: (view: AppView) => void;
@@ -45,17 +43,16 @@ export function TodayView({ onNavigate }: TodayViewProps) {
     yearTotal,
     yearDailyAvg,
     currentDayOfYear,
+    logSneeze,
     setShabbatCount,
     toggleHolidayDate,
-    deleteSneeze,
   } = useSneeze();
 
-  const [logOpen, setLogOpen] = useState(false);
-  const [logInitialDate, setLogInitialDate] = useState<string | undefined>(undefined);
+  const [tapPop, setTapPop] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editDateKey, setEditDateKey] = useState<string>(todayKey);
   const [shabbatImgFailed, setShabbatImgFailed] = useState(false);
-  const [shabbatSaving, setShabbatSaving] = useState(false);
 
-  // Selected date for Shabbat / Chag counter (defaults to todayKey so users can backdate past Shabbat/Chag days)
   const [shabbatDateKey, setShabbatDateKey] = useState<string>(todayKey);
   useEffect(() => {
     setShabbatDateKey(todayKey);
@@ -66,32 +63,65 @@ export function TodayView({ onNavigate }: TodayViewProps) {
   const isSelectedDateSaturday = isSaturdayDateKey(shabbatDateKey);
   const isSelectedDateHoliday = holidayDates.includes(shabbatDateKey);
 
-  const todayEntries = sneezes.filter((s) => s.dateKey === todayKey);
+  // Build daily summary rows beneath the big button (one crisp row per day)
+  const dailyLogRows = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const s of sneezes) {
+      totals.set(s.dateKey, (totals.get(s.dateKey) || 0) + 1);
+    }
+    for (const d of shabbatDays) {
+      if (d.count > 0 || d.dateKey === todayKey) {
+        totals.set(d.dateKey, (totals.get(d.dateKey) || 0) + d.count);
+      }
+    }
 
-  const openLogModal = (dateKey?: string) => {
+    const yesterdayKey = addDays(todayKey, -1);
+    const holidaySet = new Set(holidayDates);
+
+    return Array.from(totals.entries())
+      .filter(([, count]) => count > 0)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .slice(0, 14)
+      .map(([dateKey, count]) => ({
+        dateKey,
+        count,
+        isToday: dateKey === todayKey,
+        isYesterday: dateKey === yesterdayKey,
+        isShabbat: isSaturdayDateKey(dateKey),
+        isHoliday: holidaySet.has(dateKey),
+      }));
+  }, [sneezes, shabbatDays, todayKey, holidayDates]);
+
+  const handleInstantSneeze = () => {
     if (!user) {
       void signInWithGoogle();
       return;
     }
-    setLogInitialDate(dateKey);
-    setLogOpen(true);
+    // Zero-latency optimistic log + tactile bounce
+    setTapPop(true);
+    window.setTimeout(() => setTapPop(false), 150);
+    logSneeze(todayKey);
   };
 
-  const handleShabbatAdjust = async (delta: number) => {
+  const openEditDay = (dateKey: string) => {
+    if (!user) {
+      void signInWithGoogle();
+      return;
+    }
+    setEditDateKey(dateKey);
+    setEditOpen(true);
+  };
+
+  const handleShabbatAdjust = (delta: number) => {
     if (!user) {
       void signInWithGoogle();
       return;
     }
     const next = Math.min(500, Math.max(0, selectedShabbatCount + delta));
-    setShabbatSaving(true);
-    try {
-      await setShabbatCount(next, shabbatDateKey);
-    } finally {
-      setShabbatSaving(false);
-    }
+    setShabbatCount(next, shabbatDateKey);
   };
 
-  const handleShabbatDirect = async (raw: string) => {
+  const handleShabbatDirect = (raw: string) => {
     if (!user) {
       void signInWithGoogle();
       return;
@@ -99,12 +129,7 @@ export function TodayView({ onNavigate }: TodayViewProps) {
     const parsed = raw === '' ? 0 : parseInt(raw, 10);
     if (Number.isNaN(parsed)) return;
     const clamped = Math.min(500, Math.max(0, parsed));
-    setShabbatSaving(true);
-    try {
-      await setShabbatCount(clamped, shabbatDateKey);
-    } finally {
-      setShabbatSaving(false);
-    }
+    setShabbatCount(clamped, shabbatDateKey);
   };
 
   // --- SHABBAT & CHAG MINIMALIST MODE ---
@@ -113,7 +138,6 @@ export function TodayView({ onNavigate }: TodayViewProps) {
     return (
       <div className="min-h-[calc(100vh-3.5rem)] md:min-h-[calc(100vh-4rem)] shabbat-surface pb-24 md:pb-16">
         <div className="max-w-2xl mx-auto px-5 md:px-6 pt-8 md:pt-12 space-y-8">
-          {/* Calm header */}
           <div className="text-center space-y-2">
             <p className="font-mono text-xs text-[#52524E] tracking-wide">
               {isSelectedDateSaturday
@@ -128,15 +152,14 @@ export function TodayView({ onNavigate }: TodayViewProps) {
               {isTodaySaturday ? 'Shabbat Shalom' : 'Chag Sameach'}
             </h1>
             <p className="text-sm text-[#52524E] max-w-md mx-auto leading-relaxed">
-              No triggers, ratings, or extras. Select the day and record how many times you sneezed.
+              Select the day and record how many times you sneezed.
             </p>
           </div>
 
-          {/* Minimalist candle line-art print */}
           <div className="max-w-md mx-auto overflow-hidden border border-[#D4CFC4] bg-[#F6F3EC]">
             {!shabbatImgFailed ? (
               <img
-                src={SHABBAT_ART}
+                src={shabbatArt}
                 alt="Minimalist candle line illustration"
                 referrerPolicy="no-referrer"
                 onError={() => setShabbatImgFailed(true)}
@@ -149,9 +172,7 @@ export function TodayView({ onNavigate }: TodayViewProps) {
             )}
           </div>
 
-          {/* Minimalist Tally Surface with Day Selector */}
           <div className="border border-[#D4CFC4] bg-white px-5 md:px-8 py-8 md:py-10 text-center space-y-7">
-            {/* Day selector for backdating Shabbat / Chag */}
             <div className="flex flex-col items-center gap-2 pb-5 border-b border-[#E6E2D8]">
               <span className="text-xs font-medium text-[#52524E]">
                 Which day did it occur on?
@@ -228,8 +249,8 @@ export function TodayView({ onNavigate }: TodayViewProps) {
                 <div className="flex items-center justify-center gap-4">
                   <button
                     type="button"
-                    disabled={shabbatSaving || selectedShabbatCount === 0}
-                    onClick={() => void handleShabbatAdjust(-1)}
+                    disabled={selectedShabbatCount === 0}
+                    onClick={() => handleShabbatAdjust(-1)}
                     aria-label="Decrease selected day count"
                     className="min-h-[56px] min-w-[56px] border border-[#111111] bg-[#F4F1EA] flex items-center justify-center text-[#111111] hover:bg-[#E7E2D7] disabled:opacity-40 cursor-pointer transition-colors"
                   >
@@ -242,15 +263,14 @@ export function TodayView({ onNavigate }: TodayViewProps) {
                     max={500}
                     aria-label="Selected day sneeze count"
                     value={selectedShabbatCount}
-                    onChange={(e) => void handleShabbatDirect(e.target.value)}
+                    onChange={(e) => handleShabbatDirect(e.target.value)}
                     className="w-24 h-14 text-center font-mono text-2xl font-medium tabular-nums border border-[#D4CFC4] focus:border-[#111111] focus:outline-none"
                   />
                   <button
                     type="button"
-                    disabled={shabbatSaving}
-                    onClick={() => void handleShabbatAdjust(1)}
+                    onClick={() => handleShabbatAdjust(1)}
                     aria-label="Increase selected day count"
-                    className="min-h-[56px] min-w-[56px] border border-[#111111] bg-[#111111] text-white flex items-center justify-center hover:bg-[#2C2C2C] disabled:opacity-40 cursor-pointer transition-colors"
+                    className="min-h-[56px] min-w-[56px] border border-[#111111] bg-[#111111] text-white flex items-center justify-center hover:bg-[#2C2C2C] cursor-pointer transition-colors"
                   >
                     <Plus className="w-6 h-6" />
                   </button>
@@ -261,8 +281,7 @@ export function TodayView({ onNavigate }: TodayViewProps) {
                     <button
                       key={inc}
                       type="button"
-                      disabled={shabbatSaving}
-                      onClick={() => void handleShabbatAdjust(inc)}
+                      onClick={() => handleShabbatAdjust(inc)}
                       className="min-h-[40px] px-4 border border-[#D4CFC4] text-[#52524E] hover:border-[#111111] hover:text-[#111111] cursor-pointer transition-colors"
                     >
                       +{inc}
@@ -272,7 +291,6 @@ export function TodayView({ onNavigate }: TodayViewProps) {
               </div>
             )}
 
-            {/* Quiet yearly context */}
             <div className="pt-6 border-t border-[#E6E2D8] flex items-center justify-center gap-6 text-xs font-mono tabular-nums text-[#52524E]">
               <span>Year {yearTotal}</span>
               <span aria-hidden="true">·</span>
@@ -303,7 +321,6 @@ export function TodayView({ onNavigate }: TodayViewProps) {
   // --- STANDARD POP-POSTER MAIN VIEW ---
   return (
     <div className="max-w-5xl mx-auto px-4 md:px-6 pt-8 md:pt-12 pb-24 md:pb-16 space-y-10">
-      {/* Quiet date line + quick backdate / Shabbat toggle */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="font-mono text-xs font-medium text-[#52524E]">
           {formatLongDate(todayKey)}
@@ -315,7 +332,7 @@ export function TodayView({ onNavigate }: TodayViewProps) {
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"
-              onClick={() => openLogModal(addDays(todayKey, -1))}
+              onClick={() => openEditDay(addDays(todayKey, -1))}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#52524E] hover:text-[#111111] underline underline-offset-4 cursor-pointer whitespace-nowrap"
             >
               <Calendar className="w-3.5 h-3.5" />
@@ -336,7 +353,11 @@ export function TodayView({ onNavigate }: TodayViewProps) {
       <section aria-label="Sneeze tallies" className="grid grid-cols-3 gap-3 md:gap-5">
         <div className="poster-card p-4 md:p-6">
           <p className="text-xs md:text-sm font-bold text-[#52524E]">Today</p>
-          <p className="font-mono text-3xl sm:text-5xl md:text-6xl font-bold tabular-nums tracking-tight mt-2 text-[#111111] leading-none">
+          <p
+            className={`font-mono text-3xl sm:text-5xl md:text-6xl font-bold tabular-nums tracking-tight mt-2 text-[#111111] leading-none transition-transform duration-150 ${
+              tapPop ? 'scale-110' : 'scale-100'
+            }`}
+          >
             {user && dataLoading ? '—' : todayCount}
           </p>
         </div>
@@ -356,11 +377,11 @@ export function TodayView({ onNavigate }: TodayViewProps) {
         </div>
       </section>
 
-      {/* Dominant Focal Anchor: Giant "I just sneezed" Poster Button */}
+      {/* Instant One-Tap Dominant Focal Anchor */}
       <section className="flex flex-col items-center gap-6">
         <button
           type="button"
-          onClick={() => openLogModal(todayKey)}
+          onClick={handleInstantSneeze}
           className="poster-btn-hero w-full bg-[#E6392E] hover:bg-[#D53127] text-white px-6 py-12 md:py-16 flex flex-col items-center justify-center gap-3 cursor-pointer focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-[#1D4ED8]"
         >
           <span className="font-display text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight leading-none text-center">
@@ -368,12 +389,11 @@ export function TodayView({ onNavigate }: TodayViewProps) {
           </span>
           <span className="text-sm md:text-base font-medium text-white/90">
             {user
-              ? 'Tap to log intensity, triggers, and bystanders shocked'
+              ? 'One tap adds +1 instantly'
               : 'Sign in with Google to save across phone and desktop'}
           </span>
         </button>
 
-        {/* Secondary Actions Row */}
         <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-4">
           <button
             type="button"
@@ -397,19 +417,19 @@ export function TodayView({ onNavigate }: TodayViewProps) {
           >
             <div className="text-left">
               <p className="font-display text-base font-bold leading-tight">Daily &amp; weekly trends</p>
-              <p className="text-xs text-[#52524E]">Charts, triggers, and full history</p>
+              <p className="text-xs text-[#52524E]">Charts, streaks, and full history</p>
             </div>
             <ArrowRight className="w-5 h-5 shrink-0" />
           </button>
         </div>
       </section>
 
-      {/* Today's Logged Entries */}
+      {/* Daily Log beneath the button (tap day or Edit to adjust count) */}
       <section className="pt-2 space-y-4">
         <div className="flex items-baseline justify-between border-b-2 border-[#111111] pb-2">
-          <h2 className="text-lg font-extrabold tracking-tight">Logged today</h2>
+          <h2 className="text-lg font-extrabold tracking-tight">Daily log</h2>
           <span className="font-mono text-xs text-[#52524E] tabular-nums">
-            {todayEntries.length} {todayEntries.length === 1 ? 'entry' : 'entries'}
+            Tap any day to edit
           </span>
         </div>
 
@@ -430,11 +450,11 @@ export function TodayView({ onNavigate }: TodayViewProps) {
           </div>
         ) : dataLoading ? (
           <div className="space-y-2.5">
-            {[1, 2].map((n) => (
-              <div key={n} className="h-16 bg-[#EFECE3] animate-pulse" />
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="h-14 bg-[#EFECE3] animate-pulse" />
             ))}
           </div>
-        ) : todayEntries.length === 0 ? (
+        ) : dailyLogRows.length === 0 ? (
           <div className="py-10 text-center space-y-1 border-b border-[#D4CFC4]">
             <p className="text-base font-semibold text-[#111111]">Clear sinuses so far.</p>
             <p className="text-sm text-[#52524E]">
@@ -443,37 +463,49 @@ export function TodayView({ onNavigate }: TodayViewProps) {
           </div>
         ) : (
           <ul className="divide-y divide-[#D4CFC4] border-b border-[#D4CFC4]">
-            {todayEntries.map((entry) => (
-              <li
-                key={entry.id}
-                className="py-3.5 flex items-center justify-between gap-4"
-              >
-                <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-11 h-11 shrink-0 bg-[#111111] text-[#FACC15] font-mono text-lg font-bold flex items-center justify-center tabular-nums">
-                    {entry.intensity}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-[#111111] truncate">
-                      {INTENSITY_LABELS[entry.intensity] || 'Medium'} sneeze
-                      {entry.otherNote ? ` — ${entry.otherNote}` : ''}
-                    </p>
-                    <p className="text-xs text-[#52524E] font-mono tabular-nums truncate">
-                      {formatTimeShort(entry.occurredAtIso) || formatDisplayDate(entry.dateKey)}
-                      <span className="mx-1.5">·</span>
-                      {entry.triggers.join(', ')}
-                      <span className="mx-1.5">·</span>
-                      {entry.peopleShocked} shocked
-                    </p>
-                  </div>
-                </div>
-
+            {dailyLogRows.map((row) => (
+              <li key={row.dateKey}>
                 <button
                   type="button"
-                  onClick={() => void deleteSneeze(entry.id)}
-                  aria-label="Delete sneeze entry"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center text-[#52524E] hover:text-[#E6392E] cursor-pointer shrink-0 transition-colors"
+                  onClick={() => openEditDay(row.dateKey)}
+                  className="w-full py-3.5 px-1 flex items-center justify-between gap-4 hover:bg-[#EFECE3]/60 transition-colors cursor-pointer text-left"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div
+                      className={`w-11 h-11 shrink-0 border-2 border-[#111111] font-mono text-lg font-bold flex items-center justify-center tabular-nums ${
+                        row.isShabbat || row.isHoliday
+                          ? 'bg-[#FACC15] text-[#111111]'
+                          : 'bg-[#111111] text-white'
+                      }`}
+                    >
+                      {row.count}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#111111] truncate">
+                        {row.isToday
+                          ? 'Today'
+                          : row.isYesterday
+                          ? 'Yesterday'
+                          : formatDisplayDate(row.dateKey)}
+                        <span className="font-mono font-normal text-xs text-[#52524E] ml-2">
+                          {row.isToday || row.isYesterday ? formatDisplayDate(row.dateKey) : row.dateKey}
+                        </span>
+                      </p>
+                      <p className="text-xs text-[#52524E] font-mono tabular-nums">
+                        {row.count} {row.count === 1 ? 'sneeze' : 'sneezes'}
+                        {row.isShabbat
+                          ? ' · Shabbat'
+                          : row.isHoliday
+                          ? ' · Chag / Holiday'
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#111111] border-2 border-[#111111] bg-white px-3 py-1.5 shrink-0">
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit
+                  </span>
                 </button>
               </li>
             ))}
@@ -482,9 +514,9 @@ export function TodayView({ onNavigate }: TodayViewProps) {
       </section>
 
       <QuickLogModal
-        open={logOpen}
-        onClose={() => setLogOpen(false)}
-        initialDateKey={logInitialDate}
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        initialDateKey={editDateKey}
       />
     </div>
   );

@@ -47,13 +47,6 @@ service cloud.firestore {
         && (list.size() == 0 || (list[0] is string && list[0].size() == 10 && list[0].matches('^\\d{4}-\\d{2}-\\d{2}$')));
     }
 
-    function isValidTriggers(triggers) {
-      return triggers is list
-        && triggers.size() >= 1
-        && triggers.size() <= 4
-        && triggers.hasOnly(['light', 'food', 'other', 'unknown']);
-    }
-
     // Pillar 2: Standalone validation blueprints (called on both create and update)
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'holidayDates', 'createdAt', 'updatedAt'])
@@ -71,28 +64,8 @@ service cloud.firestore {
     }
 
     function isValidSneezeEvent(data, userId) {
-      return data.keys().hasAll([
-          'uid',
-          'dateKey',
-          'occurredAtIso',
-          'intensity',
-          'triggers',
-          'otherNote',
-          'peopleShocked',
-          'createdAt',
-          'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'uid',
-          'dateKey',
-          'occurredAtIso',
-          'intensity',
-          'triggers',
-          'otherNote',
-          'peopleShocked',
-          'createdAt',
-          'updatedAt'
-        ])
+      return data.keys().hasAll(['uid', 'dateKey', 'occurredAtIso', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'dateKey', 'occurredAtIso', 'createdAt', 'updatedAt'])
         && data.uid is string
         && data.uid.size() <= 128
         && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
@@ -102,15 +75,6 @@ service cloud.firestore {
         && data.occurredAtIso is string
         && data.occurredAtIso.size() >= 10
         && data.occurredAtIso.size() <= 40
-        && data.intensity is int
-        && data.intensity >= 1
-        && data.intensity <= 5
-        && isValidTriggers(data.triggers)
-        && data.otherNote is string
-        && data.otherNote.size() <= 120
-        && data.peopleShocked is int
-        && data.peopleShocked >= 0
-        && data.peopleShocked <= 500
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -154,7 +118,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(userId) && isOwner(userId);
 
-      // Detailed sneeze events subcollection
+      // Minimal sneeze events subcollection
       match /sneezes/{sneezeId} {
         allow get: if isValidId(userId) && isValidId(sneezeId) && isOwner(userId);
         allow list: if isOwner(userId) && existing().uid == request.auth.uid;
@@ -175,10 +139,6 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'intensity',
-            'triggers',
-            'otherNote',
-            'peopleShocked',
             'dateKey',
             'occurredAtIso',
             'updatedAt'
@@ -187,7 +147,7 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(sneezeId) && isOwner(userId);
       }
 
-      // Minimalist Shabbat / holiday daily tallies (no granular metadata permitted)
+      // Minimalist Shabbat / holiday daily tallies
       match /shabbatDays/{dateKey} {
         allow get: if isValidId(userId) && isValidDateKey(dateKey) && isOwner(userId);
         allow list: if isOwner(userId) && existing().uid == request.auth.uid;

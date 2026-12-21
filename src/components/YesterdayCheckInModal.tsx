@@ -4,15 +4,11 @@ import { NoseIcon } from './NoseIcon';
 import { useSneeze } from './SneezeProvider';
 import { addDays, formatLongDate, isSaturdayDateKey } from '../lib/stats';
 
-interface YesterdayCheckInModalProps {
-  onBackdateDetailed: (dateKey: string) => void;
-}
-
 function getAckKey(uid: string, dateKey: string): string {
   return `blessyou_yesterday_ack_${uid}_${dateKey}`;
 }
 
-export function YesterdayCheckInModal({ onBackdateDetailed }: YesterdayCheckInModalProps) {
+export function YesterdayCheckInModal() {
   const {
     user,
     authReady,
@@ -32,8 +28,6 @@ export function YesterdayCheckInModal({ onBackdateDetailed }: YesterdayCheckInMo
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<'ask' | 'input'>('ask');
   const [count, setCount] = useState(1);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!authReady || !user || dataLoading) {
@@ -50,13 +44,12 @@ export function YesterdayCheckInModal({ onBackdateDetailed }: YesterdayCheckInMo
       // ignore storage access issues
     }
 
-    const hasDetailedYesterday = sneezes.some((s) => s.dateKey === yesterdayKey);
+    const hasSneezeYesterday = sneezes.some((s) => s.dateKey === yesterdayKey);
     const hasShabbatDocYesterday = shabbatDays.some((d) => d.dateKey === yesterdayKey);
 
-    if (!hasDetailedYesterday && !hasShabbatDocYesterday) {
+    if (!hasSneezeYesterday && !hasShabbatDocYesterday) {
       setStep('ask');
       setCount(1);
-      setError(null);
       setOpen(true);
     } else {
       setOpen(false);
@@ -84,31 +77,17 @@ export function YesterdayCheckInModal({ onBackdateDetailed }: YesterdayCheckInMo
     pushToast('Yesterday skipped.', 'neutral');
   };
 
-  const handleSaveCount = async () => {
-    setError(null);
-    setSaving(true);
-    try {
-      const clamped = Math.min(500, Math.max(0, Math.round(count)));
-      await setShabbatCount(clamped, yesterdayKey);
-      markAcknowledged();
-      setOpen(false);
-      pushToast(
-        clamped === 0
-          ? 'Saved 0 sneezes for yesterday.'
-          : `Saved ${clamped} ${clamped === 1 ? 'sneeze' : 'sneezes'} for yesterday.`,
-        'success'
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save count.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleOpenDetailed = () => {
+  const handleSaveCount = () => {
+    const clamped = Math.min(500, Math.max(0, Math.round(count)));
+    setShabbatCount(clamped, yesterdayKey);
     markAcknowledged();
     setOpen(false);
-    onBackdateDetailed(yesterdayKey);
+    pushToast(
+      clamped === 0
+        ? 'Saved 0 sneezes for yesterday.'
+        : `Saved ${clamped} ${clamped === 1 ? 'sneeze' : 'sneezes'} for yesterday.`,
+      'success'
+    );
   };
 
   if (!open) return null;
@@ -225,12 +204,6 @@ export function YesterdayCheckInModal({ onBackdateDetailed }: YesterdayCheckInMo
               </div>
             </div>
 
-            {error && (
-              <p className="text-xs font-semibold text-[#E6392E] border-2 border-[#E6392E] bg-white px-3 py-2">
-                {error}
-              </p>
-            )}
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <button
                 type="button"
@@ -241,25 +214,12 @@ export function YesterdayCheckInModal({ onBackdateDetailed }: YesterdayCheckInMo
               </button>
               <button
                 type="button"
-                disabled={saving}
-                onClick={() => void handleSaveCount()}
-                className="poster-btn min-h-[46px] px-4 bg-[#111111] text-white text-sm font-extrabold cursor-pointer disabled:opacity-60"
+                onClick={handleSaveCount}
+                className="poster-btn min-h-[46px] px-4 bg-[#111111] text-white text-sm font-extrabold cursor-pointer"
               >
-                {saving ? 'Saving…' : 'Save count'}
+                Save count
               </button>
             </div>
-
-            {!isYesterdayShabbat && (
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  onClick={handleOpenDetailed}
-                  className="text-xs font-semibold text-[#52524E] underline underline-offset-4 hover:text-[#111111] cursor-pointer"
-                >
-                  Log with triggers and intensity instead
-                </button>
-              </div>
-            )}
           </div>
         )}
       </div>

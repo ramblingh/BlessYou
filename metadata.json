@@ -1,6 +1,6 @@
 {
   "name": "BlessYou",
-  "description": "A bold pop-poster sneeze tracker with cross-device sync, minimalist Saturday & holiday Shabbat mode, daily and weekly trend graphs, Gemini-powered Sneeze Wrapped recaps, and a multi-format AI Display studio.",
+  "description": "A bold pop-poster sneeze tracker optimised for mobile, desktop, and GitHub Pages with cross-device sync, Saturday & holiday Shabbat mode, daily and weekly trend graphs, backdating, and Gemini-powered recaps.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

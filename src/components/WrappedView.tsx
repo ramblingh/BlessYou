@@ -1,16 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ChevronLeft,
-  ChevronRight,
-  LogIn,
-  RotateCcw,
-} from 'lucide-react';
-import { NoseIcon } from './NoseIcon';
-import { useSneeze } from './SneezeProvider';
+import { ChevronLeft, ChevronRight, LogIn, RotateCcw } from 'lucide-react';
+import wrappedHeroArt from '../assets/images/wrapped_hero_poster_1797791558155.jpg';
+import { requestWrappedSummary } from '../lib/aiClient';
 import { addDays, computeAggregatedStats, getYearStartKey } from '../lib/stats';
 import type { WrappedData, WrappedSlideKind } from '../types';
-
-const WRAPPED_HERO_ART = '/src/assets/images/wrapped_hero_poster_1797791558155.jpg';
+import { NoseIcon } from './NoseIcon';
+import { useSneeze } from './SneezeProvider';
 
 const SLIDE_THEMES: Record<
   WrappedSlideKind,
@@ -18,8 +13,8 @@ const SLIDE_THEMES: Record<
 > = {
   cover: { bg: 'bg-[#E6392E]', fg: 'text-white', accent: 'text-[#FACC15]', sub: 'text-white/90' },
   volume: { bg: 'bg-[#FACC15]', fg: 'text-[#111111]', accent: 'text-[#1D4ED8]', sub: 'text-[#111111]/80' },
-  triggers: { bg: 'bg-[#1D4ED8]', fg: 'text-white', accent: 'text-[#FACC15]', sub: 'text-white/90' },
-  shocked: { bg: 'bg-[#111111]', fg: 'text-white', accent: 'text-[#E6392E]', sub: 'text-white/85' },
+  streak: { bg: 'bg-[#1D4ED8]', fg: 'text-white', accent: 'text-[#FACC15]', sub: 'text-white/90' },
+  peak: { bg: 'bg-[#111111]', fg: 'text-white', accent: 'text-[#E6392E]', sub: 'text-white/85' },
   shabbat: { bg: 'bg-[#F4F1EA]', fg: 'text-[#111111]', accent: 'text-[#111111]', sub: 'text-[#52524E]' },
   finale: { bg: 'bg-white', fg: 'text-[#111111]', accent: 'text-[#E6392E]', sub: 'text-[#52524E]' },
 };
@@ -72,7 +67,6 @@ export function WrappedView() {
     [sneezes, shabbatDays, startDate, endDate, rangeLabel]
   );
 
-  // Keyboard navigation for story deck
   useEffect(() => {
     if (!wrapped) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -94,19 +88,8 @@ export function WrappedView() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/gemini/wrapped', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stats }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not generate Sneeze Wrapped.');
-      }
-      if (!data?.wrapped || !Array.isArray(data.wrapped.slides)) {
-        throw new Error('Unexpected response format from Gemini.');
-      }
-      setWrapped(data.wrapped as WrappedData);
+      const next = await requestWrappedSummary(stats);
+      setWrapped(next);
       setSlideIndex(0);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
@@ -121,7 +104,7 @@ export function WrappedView() {
         <div className="poster-card p-8 md:p-12 text-center space-y-5">
           <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight">Sneeze Wrapped</h1>
           <p className="text-sm md:text-base text-[#52524E] max-w-md mx-auto">
-            Sign in with Google so Gemini can turn your real sneeze history and Shabbat totals into a pop-poster story recap.
+            Sign in with Google so Gemini can turn your sneeze history and Shabbat totals into a pop-poster story recap.
           </p>
           <button
             type="button"
@@ -137,7 +120,6 @@ export function WrappedView() {
     );
   }
 
-  // Active Story Deck
   if (wrapped && wrapped.slides.length > 0) {
     const slide = wrapped.slides[slideIndex] || wrapped.slides[0];
     const theme = SLIDE_THEMES[slide.kind] || SLIDE_THEMES.cover;
@@ -160,7 +142,6 @@ export function WrappedView() {
           </button>
         </div>
 
-        {/* Clickable Story Progress Bars */}
         <div className="grid grid-cols-6 gap-1.5" role="tablist" aria-label="Wrapped slides">
           {wrapped.slides.map((s, idx) => (
             <button
@@ -177,7 +158,6 @@ export function WrappedView() {
           ))}
         </div>
 
-        {/* Active Pop-Poster Story Slide */}
         <article
           key={slideIndex}
           className={`min-h-[420px] md:min-h-[480px] border-3 border-[#111111] shadow-[8px_8px_0px_#111111] p-7 md:p-11 flex flex-col justify-between gap-8 animate-slide-up ${theme.bg} ${theme.fg}`}
@@ -206,7 +186,6 @@ export function WrappedView() {
           </div>
         </article>
 
-        {/* Slide Controls */}
         <div className="flex items-center justify-between gap-4">
           <button
             type="button"
@@ -243,10 +222,8 @@ export function WrappedView() {
     );
   }
 
-  // Range Picker & Hero
   return (
     <div className="max-w-5xl mx-auto px-4 md:px-6 pt-8 pb-24 md:pb-16 space-y-8">
-      {/* Poster Banner */}
       <div className="poster-card overflow-hidden grid grid-cols-1 md:grid-cols-2 items-stretch">
         <div className="p-7 md:p-10 flex flex-col justify-between gap-6 bg-white">
           <div className="space-y-3">
@@ -257,7 +234,7 @@ export function WrappedView() {
               Sneeze Wrapped
             </h1>
             <p className="text-sm md:text-base text-[#52524E] leading-relaxed">
-              Pick any date range and generate a playful 6-slide recap of your peak volume, top triggers, shocked bystanders, and Shabbat / holiday counts.
+              Pick any date range and generate a playful 6-slide recap of your total volume, streaks, peak day, and Shabbat / Chag counts.
             </p>
           </div>
 
@@ -275,7 +252,7 @@ export function WrappedView() {
         <div className="relative min-h-[200px] md:min-h-[280px] border-t-2 md:border-t-0 md:border-l-2 border-[#111111] bg-[#FACC15]">
           {!imgFailed ? (
             <img
-              src={WRAPPED_HERO_ART}
+              src={wrappedHeroArt}
               alt="Bold geometric pop-poster illustration for Sneeze Wrapped"
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
@@ -289,7 +266,6 @@ export function WrappedView() {
         </div>
       </div>
 
-      {/* Date Range Controls */}
       <section className="poster-card p-5 md:p-7 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-extrabold tracking-tight">Choose date range</h2>
@@ -354,23 +330,22 @@ export function WrappedView() {
           </div>
         </div>
 
-        {/* Live Range Preview */}
         <div className="pt-4 border-t border-[#D4CFC4] grid grid-cols-2 sm:grid-cols-4 gap-4">
           <div>
             <p className="text-xs text-[#52524E] font-semibold">Total sneezes</p>
             <p className="font-mono text-2xl font-bold tabular-nums mt-0.5">{stats.totalSneezes}</p>
           </div>
           <div>
-            <p className="text-xs text-[#52524E] font-semibold">Detailed logs</p>
-            <p className="font-mono text-2xl font-bold tabular-nums mt-0.5">{stats.detailedSneezes}</p>
+            <p className="text-xs text-[#52524E] font-semibold">Regular logs</p>
+            <p className="font-mono text-2xl font-bold tabular-nums mt-0.5">{stats.regularSneezes}</p>
           </div>
           <div>
-            <p className="text-xs text-[#52524E] font-semibold">Shabbat / Holiday</p>
+            <p className="text-xs text-[#52524E] font-semibold">Shabbat / Chag</p>
             <p className="font-mono text-2xl font-bold tabular-nums mt-0.5">{stats.shabbatSneezes}</p>
           </div>
           <div>
-            <p className="text-xs text-[#52524E] font-semibold">People shocked</p>
-            <p className="font-mono text-2xl font-bold tabular-nums mt-0.5">{stats.totalShocked}</p>
+            <p className="text-xs text-[#52524E] font-semibold">Longest streak</p>
+            <p className="font-mono text-2xl font-bold tabular-nums mt-0.5">{stats.longestStreakDays}d</p>
           </div>
         </div>
 
