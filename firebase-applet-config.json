@@ -1,12 +1,9 @@
 {
-  "projectId": "gen-lang-client-0562153068",
-  "appId": "1:439476648702:web:5ef9ab091457a4879703af",
-  "apiKey": "AIzaSyDn3vXqcHkM9uSRqh_xaBM6QexpNkqzF1o",
-  "authDomain": "gen-lang-client-0562153068.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-f152afff-8c05-4e84-ba97-69993d693b80",
-  "storageBucket": "gen-lang-client-0562153068.firebasestorage.app",
-  "messagingSenderId": "439476648702",
-  "measurementId": "",
-  "oAuthClientId": "439476648702-5s11k9fpc5554o27dt1qckgqag4uicem.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "apiKey": "AIzaSyCs5HjUzmYnFueTm4R_vZXucWuLRq10hm8",
+  "authDomain": "https://firebaseapp.com",
+  "projectId": "blessyou-8c7c3",
+  "storageBucket": "blessyou-8c7c3.firebasestorage.app",
+  "messagingSenderId": "165095973582",
+  "appId": "1:165095973582:web:1db205c10e38a20804e69f",
+  "firestoreDatabaseId": "(default)"
 }
